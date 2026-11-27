@@ -1,0 +1,25 @@
+name: Simulator CI
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy
+      - run: cargo +1.98.1 fmt --check
+      - run: cargo +1.98.1 clippy --locked --all-targets -- -D warnings
+      - run: cargo +1.98.1 test --locked
+      - run: pip install --index-url https://download.pytorch.org/whl/cpu -r training/requirements-cpu.txt
+      - run: cargo +1.98.1 run --locked -- dataset --samples 24 --out output/ci
+      - run: cargo +1.98.1 run --locked -- validate --dataset output/ci
+      - working-directory: training
+        run: |
+          python -m unittest discover -s tests
+          python -m atheblues_training.train --dataset ../output/ci --epochs 1 --checkpoint ../output/ci.safetensors
+          python -m atheblues_training.evaluate --dataset ../output/ci --checkpoint ../output/ci.safetensors --overlay ../output/ci.png
