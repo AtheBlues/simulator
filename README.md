@@ -13,7 +13,7 @@ cargo run --locked --release -- dataset --seed 42 --samples 120 --out output/dem
 cargo run --locked --release -- validate --dataset output/demo
 
 uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python --index https://download.pytorch.org/whl/cpu -r training/requirements-cpu.txt
+uv pip install --python .venv/bin/python --extra-index-url https://download.pytorch.org/whl/cpu -r training/requirements-cpu.txt
 cd training
 ../.venv/bin/python -m atheblues_training.train --dataset ../output/demo --epochs 2 --checkpoint ../output/demo.safetensors
 ../.venv/bin/python -m atheblues_training.evaluate --dataset ../output/demo --checkpoint ../output/demo.safetensors --overlay ../output/prediction.png
