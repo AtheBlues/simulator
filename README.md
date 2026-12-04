@@ -19,6 +19,12 @@ cd training
 ../.venv/bin/python -m atheblues_training.evaluate --dataset ../output/demo --checkpoint ../output/demo.safetensors --overlay ../output/prediction.png
 ```
 
+## Dev container
+
+Open this repository in VS Code and choose **Dev Containers: Reopen in Container**. Rust 1.98.1 and Python 3.11 match CI. The image includes Bun, Node.js and `uv`. First setup installs the CPU training dependencies and the Codex, Claude Code and Mistral Vibe CLIs. It downloads the PyTorch CPU wheel, so it can take several minutes.
+
+The commands from the quick start work from the repository root inside the container. Start the agent CLIs with `codex`, `claude` or `vibe` and complete their account sign-in inside the container when prompted. Keep API keys and other credentials out of the repository.
+
 Use fresh output paths when repeating these commands. Open the PNG files under `output/preview` for the tile overview, camera RGB, and overlay. Raw masks have values 0 and 1. The overlay marks foreground in green for inspection.
 
 `src/track.rs` generates and validates the course. `src/render.rs` projects each pixel onto a flat floor with configurable camera intrinsics and extrinsics. `src/dataset.rs` writes PNG pairs and JSON metadata. The Python loader preserves the pair through resizing and augmentation. Use `--help` for CLI flags.
