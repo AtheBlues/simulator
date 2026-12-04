@@ -18,8 +18,7 @@
   },
   "remoteUser": "vscode",
   "updateRemoteUserUID": true,
-  "containerEnv": {
-    "NPM_CONFIG_PREFIX": "/home/vscode/.npm-global",
+  "remoteEnv": {
     "PATH": "${containerEnv:PATH}:/home/vscode/.npm-global/bin:/home/vscode/.local/bin"
   },
   "postCreateCommand": "bash .devcontainer/setup.sh",
