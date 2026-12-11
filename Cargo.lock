@@ -72,6 +72,7 @@ dependencies = [
  "clap",
  "image",
  "libc",
+ "png",
  "rand",
  "rand_chacha",
  "rayon",

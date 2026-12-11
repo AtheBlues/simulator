@@ -410,17 +410,17 @@ fn run(
 }
 
 fn save_rgb_png(path: &Path, image: &image::RgbImage) -> Result<()> {
-    use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+    use png::{BitDepth, ColorType, Encoder};
     use std::{fs::OpenOptions, io::BufWriter};
 
     let file = OpenOptions::new().write(true).create_new(true).open(path)?;
     let mut writer = BufWriter::new(file);
-    PngEncoder::new(&mut writer).write_image(
-        image.as_raw(),
-        image.width(),
-        image.height(),
-        ExtendedColorType::Rgb8,
-    )?;
+    let mut encoder = Encoder::new(&mut writer, image.width(), image.height());
+    encoder.set_color(ColorType::Rgb);
+    encoder.set_depth(BitDepth::Eight);
+    let mut png_writer = encoder.write_header()?;
+    png_writer.write_image_data(image.as_raw())?;
+    png_writer.finish()?;
     writer.flush()?;
     Ok(())
 }

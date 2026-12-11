@@ -32,7 +32,7 @@ impl InterruptGuard {
 
         // SAFETY: a zeroed sigaction is initialized below before it is installed.
         let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
-        action.sa_sigaction = forward_sigint as libc::sighandler_t;
+        action.sa_sigaction = forward_sigint as *const () as libc::sighandler_t;
         action.sa_flags = 0;
         // SAFETY: action.sa_mask points to a valid sigset_t.
         unsafe { libc::sigemptyset(&mut action.sa_mask) };
