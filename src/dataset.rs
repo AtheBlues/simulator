@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, BufWriter, Write},
-    path::Path,
+    path::{Component, Path},
     time::Instant,
 };
 
@@ -88,6 +88,12 @@ impl Options {
                 && self.samples <= 1_000_000
                 && (1..=32).contains(&self.workers),
             "invalid sample, course, partition or worker counts"
+        );
+        ensure!(
+            (3..=128).contains(&self.length)
+                && (3..=128).contains(&self.grid)
+                && self.length <= (self.grid * self.grid) as usize,
+            "invalid course length or grid bounds"
         );
         Ok(())
     }
@@ -263,28 +269,99 @@ pub fn export(out: &Path, options: Options, rules: Rules, camera: Camera) -> Res
 }
 
 fn checked_file(root: &Path, relative: &str) -> Result<std::path::PathBuf> {
-    let path = root.join(relative).canonicalize()?;
+    let relative_path = Path::new(relative);
+    ensure!(
+        !relative_path.as_os_str().is_empty()
+            && relative_path
+                .components()
+                .all(|part| matches!(part, Component::Normal(_))),
+        "dataset path must be a normalized relative path: {relative}"
+    );
+    let path = root
+        .join(relative_path)
+        .canonicalize()
+        .with_context(|| format!("dataset file does not exist: {relative}"))?;
     ensure!(
         path.starts_with(root) && path.is_file(),
-        "unsafe dataset path: {relative}"
+        "dataset path escapes its root or is not a file: {relative}"
     );
     Ok(path)
 }
 
+fn require_schema(
+    value: &serde_json::Value,
+    artifact: &str,
+    file_name: Option<&str>,
+) -> Result<()> {
+    let schema = value
+        .get("schema")
+        .and_then(serde_json::Value::as_u64)
+        .with_context(|| format!("{artifact} is missing a nonnegative integer schema version"))?;
+    ensure!(
+        schema == 1,
+        "unsupported {artifact} schema version {schema}{}; this validator supports version 1",
+        file_name
+            .map(|file| format!(" in {file}"))
+            .unwrap_or_default()
+    );
+    Ok(())
+}
+
+fn json_numbers_are_finite(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Number(number) => number.as_f64().is_some_and(|n| n.is_finite()),
+        serde_json::Value::Array(values) => values.iter().all(json_numbers_are_finite),
+        serde_json::Value::Object(values) => values.values().all(json_numbers_are_finite),
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::String(_) => true,
+    }
+}
+
+fn expected_counts(options: Options) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for i in 0..options.courses {
+        let count =
+            options.samples / options.courses + usize::from(i < options.samples % options.courses);
+        *counts.entry(options.split(i).to_owned()).or_insert(0) += count;
+    }
+    counts
+}
+
 pub fn validate(root: &Path) -> Result<()> {
     let root = root.canonicalize()?;
-    let meta: Dataset = read(&checked_file(&root, "dataset.json")?)?;
+    ensure!(root.is_dir(), "dataset root is not a directory");
+    let meta_path = checked_file(&root, "dataset.json")?;
+    let meta_value: serde_json::Value = read(&meta_path)?;
+    require_schema(&meta_value, "dataset", None)?;
+    let meta: Dataset = serde_json::from_value(meta_value).context("invalid dataset.json")?;
     ensure!(
-        meta.schema == 1 && meta.classes == CLASSES && !meta.generator_version.is_empty(),
-        "unsupported schema or classes"
+        meta.schema == 1,
+        "unsupported dataset schema version {}; this validator supports version 1",
+        meta.schema
+    );
+    ensure!(
+        meta.classes == CLASSES,
+        "unsupported dataset classes; schema v1 requires IDs 0=background and 1=visible_black_line"
+    );
+    ensure!(
+        !meta.generator_version.trim().is_empty(),
+        "dataset generator_version must be a non-empty producer version"
     );
     meta.options.validate()?;
     meta.camera.validate()?;
+    let expected_counts = expected_counts(meta.options);
+    ensure!(
+        meta.counts == expected_counts,
+        "dataset split counts do not match course partitions"
+    );
     let mut layouts = HashMap::new();
     let mut courses = HashMap::new();
     for i in 0..meta.options.courses {
         let id = course_id(i);
-        let course: Course = read(&checked_file(&root, &format!("courses/{id}.json"))?)?;
+        let course_path = checked_file(&root, &format!("courses/{id}.json"))?;
+        let course_value: serde_json::Value = read(&course_path)?;
+        require_schema(&course_value, "course", Some(&format!("{id}.json")))?;
+        let course: Course =
+            serde_json::from_value(course_value).with_context(|| format!("invalid {id}.json"))?;
         course.validate()?;
         ensure!(
             course.rules == meta.rules
@@ -312,7 +389,6 @@ pub fn validate(root: &Path) -> Result<()> {
             .seed
             .wrapping_mul(0x9e3779b97f4a7c15)
             .wrapping_add(s.frame_index as u64);
-        let (pose, domain) = Scene::new(course).sample(seed);
         let expected = meta.options.samples / meta.options.courses
             + usize::from(*i < meta.options.samples % meta.options.courses);
         ensure!(
@@ -323,34 +399,21 @@ pub fn validate(root: &Path) -> Result<()> {
                 && s.split == meta.options.split(*i)
                 && s.source_kind == "synthetic"
                 && s.seed == seed
+                && s.width > 0
+                && s.height > 0
                 && (s.width, s.height) == (meta.camera.width, meta.camera.height)
                 && s.image == format!("images/{id}.png")
                 && s.mask == format!("masks/{id}.png"),
             "invalid sample metadata: {id}"
         );
-        let close = |a: f64, b: f64| (a - b).abs() < 1e-10;
-        let a = serde_json::to_value((s.pose, s.domain))?;
-        let b = serde_json::to_value((pose, domain))?;
-        fn same(
-            a: &serde_json::Value,
-            b: &serde_json::Value,
-            close: impl Fn(f64, f64) -> bool + Copy,
-        ) -> bool {
-            match (a, b) {
-                (serde_json::Value::Array(a), serde_json::Value::Array(b)) => {
-                    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y, close))
-                }
-                (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
-                    a.len() == b.len()
-                        && a.iter()
-                            .all(|(k, v)| b.get(k).is_some_and(|y| same(v, y, close)))
-                }
-                _ => a.as_f64().zip(b.as_f64()).is_some_and(|(x, y)| close(x, y)),
-            }
-        }
         ensure!(
-            same(&a, &b, close),
-            "sample pose or domain does not match its seed: {id}"
+            s.pose.xy_m.iter().all(|value| value.is_finite()) && s.pose.heading_rad.is_finite(),
+            "non-finite sample pose: {id}"
+        );
+        let domain_value = serde_json::to_value(s.domain)?;
+        ensure!(
+            json_numbers_are_finite(&domain_value),
+            "non-finite sample domain values: {id}"
         );
         let rgb = image::open(checked_file(&root, &s.image)?)?;
         let mask = image::open(checked_file(&root, &s.mask)?)?;
@@ -368,6 +431,7 @@ pub fn validate(root: &Path) -> Result<()> {
     ensure!(
         ids.len() == meta.options.samples
             && counts == meta.counts
+            && counts == expected_counts
             && per_course.len() == meta.options.courses
             && SPLITS.iter().all(|&s| counts.contains_key(s)),
         "missing samples or incorrect counts"
@@ -385,28 +449,60 @@ pub fn validate(root: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn roundtrip_and_reject_corruption() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path().join("dataset");
-        let rules = serde_json::from_str(include_str!("../configs/rules/rcj-2027.json"))?;
-        let camera = serde_json::from_value(serde_json::json!({
+    fn fixture_camera() -> Camera {
+        serde_json::from_value(serde_json::json!({
             "width":32,"height":24,"fx":24.0,"fy":24.0,"cx":16.0,"cy":12.0,
             "height_m":0.17,"pitch_deg":45.0,"yaw_deg":0.0,"roll_deg":0.0,
             "forward_m":0.035,"right_m":0.0
-        }))?;
-        let options = Options {
+        }))
+        .unwrap()
+    }
+
+    fn fixture_options(workers: usize) -> Options {
+        Options {
             seed: 42,
             samples: 6,
             courses: 3,
             length: 12,
             grid: 8,
-            workers: 2,
+            workers,
             val_courses: 1,
             test_courses: 1,
             render_profile: RenderProfile::Baseline,
-        };
-        export(&root, options, rules, camera)?;
+        }
+    }
+
+    fn fixture_rules() -> Rules {
+        serde_json::from_str(include_str!("../configs/rules/rcj-2027.json")).unwrap()
+    }
+
+    fn files(root: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+        fn collect(
+            root: &Path,
+            dir: &Path,
+            out: &mut Vec<std::path::PathBuf>,
+        ) -> std::io::Result<()> {
+            for entry in fs::read_dir(dir)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    collect(root, &path, out)?;
+                } else {
+                    out.push(path.strip_prefix(root).unwrap().to_owned());
+                }
+            }
+            Ok(())
+        }
+        let mut result = Vec::new();
+        collect(root, root, &mut result)?;
+        result.sort();
+        Ok(result)
+    }
+
+    #[test]
+    fn roundtrip_and_reject_corruption() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("dataset");
+        export(&root, fixture_options(2), fixture_rules(), fixture_camera())?;
         validate(&root)?;
 
         let course = root.join("courses/course-000001.json");
@@ -429,9 +525,144 @@ mod tests {
         );
         fs::write(manifest, before)?;
 
-        image::GrayImage::from_pixel(32, 24, image::Luma([2]))
+        image::RgbImage::from_pixel(31, 24, image::Rgb([0, 0, 0]))
+            .save(root.join("images/frame-000000-000000.png"))?;
+        assert!(
+            validate(&root)
+                .unwrap_err()
+                .to_string()
+                .contains("dimensions or classes")
+        );
+
+        image::GrayImage::from_pixel(32, 24, image::Luma([255]))
             .save(root.join("masks/frame-000000-000000.png"))?;
         assert!(validate(&root).unwrap_err().to_string().contains("classes"));
+        Ok(())
+    }
+
+    #[test]
+    fn checked_in_v1_fixture_validates() -> Result<()> {
+        validate(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/dataset-v1"))
+    }
+
+    #[test]
+    fn accepts_finite_pose_and_domain_metadata_from_another_sampler() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("dataset");
+        export(&root, fixture_options(1), fixture_rules(), fixture_camera())?;
+
+        let manifest = root.join("samples.jsonl");
+        let mut lines: Vec<serde_json::Value> = fs::read_to_string(&manifest)?
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<std::result::Result<_, _>>()?;
+        lines[0]["pose"]["xy_m"][0] = serde_json::json!(12.5);
+        lines[0]["domain"]["floor"] = serde_json::json!(0.75);
+        fs::write(
+            &manifest,
+            lines
+                .iter()
+                .map(serde_json::to_string)
+                .collect::<std::result::Result<Vec<_>, _>>()?
+                .join("\n")
+                + "\n",
+        )?;
+
+        validate(&root)
+    }
+
+    #[test]
+    fn output_is_worker_count_independent() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let single = temp.path().join("single");
+        let multiple = temp.path().join("multiple");
+        export(
+            &single,
+            fixture_options(1),
+            fixture_rules(),
+            fixture_camera(),
+        )?;
+        export(
+            &multiple,
+            fixture_options(3),
+            fixture_rules(),
+            fixture_camera(),
+        )?;
+
+        let mut single_meta: serde_json::Value = read(&single.join("dataset.json"))?;
+        let mut multiple_meta: serde_json::Value = read(&multiple.join("dataset.json"))?;
+        single_meta["options"]["workers"] = serde_json::json!(0);
+        multiple_meta["options"]["workers"] = serde_json::json!(0);
+        assert_eq!(single_meta, multiple_meta);
+
+        let relative_files = files(&single)?;
+        assert_eq!(relative_files, files(&multiple)?);
+        for relative in relative_files {
+            if relative == Path::new("dataset.json") {
+                continue;
+            }
+            assert_eq!(
+                fs::read(single.join(&relative))?,
+                fs::read(multiple.join(&relative))?,
+                "worker count changed {}",
+                relative.display()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_dataset_and_course_versions_are_actionable() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("dataset");
+        export(&root, fixture_options(1), fixture_rules(), fixture_camera())?;
+
+        let dataset = root.join("dataset.json");
+        let original_dataset = fs::read_to_string(&dataset)?;
+        let mut meta: serde_json::Value = serde_json::from_str(&original_dataset)?;
+        meta["schema"] = serde_json::json!(2);
+        fs::write(&dataset, serde_json::to_vec(&meta)?)?;
+        assert!(
+            validate(&root)
+                .unwrap_err()
+                .to_string()
+                .contains("unsupported dataset schema version 2")
+        );
+        fs::write(&dataset, original_dataset)?;
+
+        let course = root.join("courses/course-000000.json");
+        let original_course = fs::read_to_string(&course)?;
+        let mut course_value: serde_json::Value = serde_json::from_str(&original_course)?;
+        course_value["schema"] = serde_json::json!(2);
+        fs::write(&course, serde_json::to_vec(&course_value)?)?;
+        assert!(
+            validate(&root)
+                .unwrap_err()
+                .to_string()
+                .contains("unsupported course schema version 2")
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinks_outside_dataset_root() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("dataset");
+        export(&root, fixture_options(1), fixture_rules(), fixture_camera())?;
+
+        let image_path = root.join("images/frame-000000-000000.png");
+        fs::remove_file(&image_path)?;
+        let outside = temp.path().join("outside.png");
+        image::RgbImage::from_pixel(32, 24, image::Rgb([0, 0, 0])).save(&outside)?;
+        std::os::unix::fs::symlink(&outside, &image_path)?;
+
+        assert!(
+            validate(&root)
+                .unwrap_err()
+                .to_string()
+                .contains("escapes its root")
+        );
         Ok(())
     }
 }

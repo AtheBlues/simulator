@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "generator_version": "0.1.0",
+  "generator_commit": null,
+  "classes": [
+    "background",
+    "visible_black_line"
+  ],
+  "options": {
+    "seed": 42,
+    "samples": 3,
+    "courses": 3,
+    "length": 12,
+    "grid": 8,
+    "workers": 1,
+    "val_courses": 1,
+    "test_courses": 1
+  },
+  "rules": {
+    "id": "rcj-2027-flat-v1",
+    "tile_m": 0.3,
+    "line_m": 0.015,
+    "source": "https://junior.robocup.org/wp-content/uploads/2026/11/RCJRescueLine2027-final.pdf"
+  },
+  "camera": {
+    "width": 32,
+    "height": 24,
+    "fx": 24.0,
+    "fy": 24.0,
+    "cx": 16.0,
+    "cy": 12.0,
+    "height_m": 0.17,
+    "pitch_deg": 45.0,
+    "yaw_deg": 0.0,
+    "roll_deg": 0.0,
+    "forward_m": 0.035,
+    "right_m": 0.0
+  },
+  "counts": {
+    "test": 1,
+    "train": 1,
+    "val": 1
+  }
+}
