@@ -4,10 +4,10 @@ The simulator includes a deprecated training package pending confirmed private
 migration. The source revision and exact migration base are
 `3db8be25788afea8643fd5ec13a8bfe905900923`. A read-only
 `git ls-remote https://github.com/AtheBlues/rcj27.git HEAD` returned HTTP 403 in
-the integration workspace. The authorized GitHub connector also returned 404,
-and the available T3 projects exposed no named RCJ27 manager thread. Private
-import and consumer-side tests are
-unconfirmed. Keep the existing directory until the RCJ27 maintainer supplies
+the integration workspace, and the GitHub connector returned 404. The
+RCJ27 manager subsequently confirmed access in the private environment and
+selected the pinned training subtree for import. Their validation is in
+progress. Keep the existing directory until the RCJ27 maintainer supplies
 the import commit and passing test results.
 
 | Source under `training/` | Purpose |
