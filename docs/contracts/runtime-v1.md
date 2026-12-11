@@ -9,12 +9,28 @@ python3 examples/runtime_client.py --ppm /tmp/simulator-runtime.ppm
 
 The client drives a fixed command sequence twice and hashes the observation metadata and RGB bytes to check replay. It also checks that `observe` repeats the current frame. The fixed command sequence is a transport demonstration. M1's built-in `simulate` command provides a separate RGB-driven demonstration.
 
-Run against an existing M1 course by passing its path to the launcher. The optional evaluator file must be a fresh path.
+Run against an existing course by passing its path to the launcher. The optional evaluator file must be a fresh path.
 
 ```sh
 target/debug/atheblues-simulator generate --seed 42 --out /tmp/simulator-course.json
 python3 examples/runtime_client.py --course /tmp/simulator-course.json --no-reflectance --evaluator-out /tmp/simulator-truth.jsonl
 ```
+
+To capture commands, observation metadata and raw camera bytes, run the
+example with `--record`, then use `--replay` to rerun those requests and
+compare every observation and RGB payload.
+
+```sh
+python3 examples/runtime_client.py --record output/runtime-record
+python3 examples/runtime_client.py --replay output/runtime-record
+```
+
+Use a new directory for the recording. It contains `trace.jsonl` with
+requests and observations and `frames.rgb` with their consecutive packed RGB8
+payloads. Use the same build and supply the same `--course` for a file-mode
+replay. The example allows up to 1,000 steps. At the default size, each
+recorded frame occupies 230,400 RGB bytes. The recording contains only data
+available to the controller.
 
 ## Framing and negotiation
 
@@ -32,7 +48,7 @@ Here is a request sequence for the generated scenario.
 {"id":4,"op":"close"}
 ```
 
-`reset` accepts a nonnegative safe integer `seed` and optional `scenario` (`"generated"` or `"file"`), `robot`, `camera` and `sensors`. Scenario defaults to the launched mode and must match when supplied. Generated mode uses the stable M1 generator and bundled rules, with 12 tiles on an 8×8 grid. File mode loads and validates an M1 course, limited to 256 KiB, from the path supplied at process launch. The reset seed drives disturbances and camera appearance in both modes. Initial position and heading come from the first tile's path.
+`reset` accepts a nonnegative safe integer `seed` and optional `scenario` (`"generated"` or `"file"`), `robot`, `camera` and `sensors`. Scenario defaults to the launched mode and must match when supplied. Generated mode uses the stable M1 generator and bundled rules, with 12 tiles on an 8×8 grid. File mode loads and validates a schema 1 or 2 course, limited to 256 KiB, from the path supplied at process launch. The reset seed drives disturbances and camera appearance in both modes. Initial position and heading come from the first tile's path.
 
 Responses to `reset`, `observe` and `step` carry a frame. Frame IDs and integer-microsecond timestamps start at zero on reset and advance once per successful step. `observe` repeats the same frame and measurements. Request IDs continue across resets and serve as command sequence IDs. Replay uses the same reset settings, input course, build and sequence of accepted steps. The simulator never consults elapsed wall time. Pair frames by reset request ID and episode-local `frame_id`.
 
@@ -98,6 +114,6 @@ For example, the following reset requests three reflectance sensors and wheel ra
 {"id":3,"ok":false,"version":1,"error":{"code":"invalid_step","message":"dt_s must be 0.001 to 0.1 seconds in whole microseconds"}}
 ```
 
-Errors carry no binary payload. Invalid JSON, unknown operation or command fields, and unparseable numbers return `invalid_request` with a null ID. Invalid or stale IDs return `invalid_id` or `stale_id`. Unsupported hello versions return `unsupported_version`. Missing handshake and reset return `hello_required` and `reset_required`. Invalid configuration and timestep return `invalid_reset` and `invalid_step`. A syntactically valid request with a fresh in-range ID consumes that ID even if the operation fails. Rejected operations leave the episode intact. An oversized line or EOF mid-line receives a final `request_too_large` or `unterminated_request` error, respectively, and terminates the stream.
+Errors carry no binary payload. Invalid JSON, unknown operation or command fields, and unparseable numbers return `invalid_request` with a null ID. A parsed ID beyond the safe integer range returns `invalid_id`. Negative and noninteger IDs return `invalid_request` with a null ID. A reused or decreasing ID returns `stale_id`. Unsupported hello versions return `unsupported_version`. Missing handshake and reset return `hello_required` and `reset_required`. Invalid configuration and timestep return `invalid_reset` and `invalid_step`. A syntactically valid request with a fresh in-range ID consumes that ID even if the operation fails. Rejected operations leave the episode intact. An oversized line or EOF mid-line receives a final `request_too_large` or `unterminated_request` error, respectively, and terminates the stream.
 
 Controller observations include only modeled sensor measurements and framing metadata. An evaluator can launch the simulator with `--evaluator-out PATH` to stream JSONL records after successful resets and steps. Each record retains the accepted input fields and adds `frame_id`, `time_us`, `pose` and `wheel_m_s`. Keep the launcher arguments and input course alongside these records to reproduce a run. The process exits on a log write failure. Evaluator logs grow with the number of steps. Keep the evaluator path on the trusted side of the process boundary and apply filesystem permissions when clients are untrusted. Access to the log and launcher course is controlled outside the protocol.

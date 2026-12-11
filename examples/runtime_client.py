@@ -13,6 +13,7 @@ VERSION = 1
 MAX_JSON_LINE = 16 * 1024
 MAX_WIDTH = 640
 MAX_HEIGHT = 480
+MAX_STEPS = 1000
 
 
 class RuntimeClient:
@@ -104,30 +105,69 @@ class RuntimeClient:
         return response, rgb
 
 
-def run_sequence(client, seed, steps, reflectance):
-    """Exercise reset, observe and step. Hash all observation headers and frames."""
+def episode_requests(seed, steps, reflectance):
+    yield {"op": "reset", "seed": seed, "sensors": {"enabled": reflectance}}
+    yield {"op": "observe"}
+    for _ in range(steps):
+        yield {
+            "op": "step",
+            "command": {"linear_m_s": 0.1, "angular_rad_s": 0.2},
+            "dt_s": 0.02,
+        }
+
+
+def run_sequence(client, requests, capture=None):
+    """Hash the accepted observations and check that observe leaves them stable."""
     digest = hashlib.sha256()
-    response, rgb = client.exchange("reset", seed=seed, sensors={"enabled": reflectance})
-    initial = response["observation"]
-    observed, observed_rgb = client.exchange("observe")
-    if observed["observation"] != initial or observed_rgb != rgb:
-        raise RuntimeError("Observe changed the simulation state")
-    observation = initial
-    for step in range(steps + 1):
-        if step:
-            response, rgb = client.exchange(
-                "step",
-                command={"linear_m_s": 0.1, "angular_rad_s": 0.2},
-                dt_s=0.02,
-            )
-            observation = response["observation"]
+    previous = None
+    for request in requests:
+        op = request["op"]
+        response, rgb = client.exchange(op, **{k: v for k, v in request.items() if k != "op"})
+        observation = response["observation"]
+        if op == "observe" and previous != (observation, rgb):
+            raise RuntimeError("Observe changed the simulation state")
+        if capture is not None:
+            capture({"request": request, "observation": observation}, rgb)
         digest.update((json.dumps(observation, sort_keys=True) + "\n").encode("utf-8"))
         digest.update(rgb)
-    if reflectance and len(observation.get("reflectance", [])) != 5:
-        raise RuntimeError("Expected five reflectance readings")
-    if not reflectance and "reflectance" in observation:
-        raise RuntimeError("Expected reflectance to be disabled")
-    return digest.hexdigest(), observation, rgb
+        previous = observation, rgb
+    if previous is None:
+        raise RuntimeError("Trace contains no observations")
+    return digest.hexdigest(), *previous
+
+
+def record_sequence(client, requests, directory):
+    directory.mkdir()
+    with (directory / "trace.jsonl").open("x", encoding="utf-8") as trace:
+        with (directory / "frames.rgb").open("xb") as frames:
+            def capture(record, rgb):
+                trace.write(json.dumps(record) + "\n")
+                frames.write(rgb)
+
+            return run_sequence(client, requests, capture)
+
+
+def replay_sequence(client, directory):
+    with (directory / "trace.jsonl").open("r", encoding="utf-8") as trace:
+        with (directory / "frames.rgb").open("rb") as frames:
+            records = map(json.loads, trace)
+            expected = None
+
+            def requests():
+                nonlocal expected
+                for index, expected in enumerate(records):
+                    if index >= MAX_STEPS + 2:
+                        raise RuntimeError("Trace exceeds the example's step limit")
+                    yield expected["request"]
+
+            def compare(record, rgb):
+                if record != expected or frames.read(len(rgb)) != rgb:
+                    raise RuntimeError("Recorded observation or RGB bytes differ")
+
+            result = run_sequence(client, requests(), compare)
+            if frames.read(1):
+                raise RuntimeError("Extra bytes in recorded RGB stream")
+            return result
 
 
 def main():
@@ -139,14 +179,29 @@ def main():
     parser.add_argument("--steps", type=int, default=5)
     parser.add_argument("--no-reflectance", action="store_true")
     parser.add_argument("--ppm", type=Path, help="Save the final RGB8 frame as PPM")
+    traces = parser.add_mutually_exclusive_group()
+    traces.add_argument("--record", type=Path, help="Record a bounded run to this new directory")
+    traces.add_argument("--replay", type=Path, help="Replay requests and compare a recorded run")
     args = parser.parse_args()
-    if args.steps < 0:
-        parser.error("--steps must be nonnegative")
+    if not 0 <= args.steps <= MAX_STEPS:
+        parser.error(f"--steps must be between 0 and {MAX_STEPS}")
     with RuntimeClient(args.simulator, args.course, args.evaluator_out) as client:
-        result = run_sequence(client, args.seed, args.steps, not args.no_reflectance)
-        replay = run_sequence(client, args.seed, args.steps, not args.no_reflectance)
-    if result[0] != replay[0]:
-        raise RuntimeError("Repeated commands produced different observations")
+        if args.replay is not None:
+            result = replay_sequence(client, args.replay)
+        else:
+            reflectance = not args.no_reflectance
+            requests = list(episode_requests(args.seed, args.steps, reflectance))
+            if args.record is None:
+                result = run_sequence(client, requests)
+            else:
+                result = record_sequence(client, requests, args.record)
+            replay = run_sequence(client, requests)
+            if result[0] != replay[0]:
+                raise RuntimeError("Repeated commands produced different observations")
+            if reflectance and len(result[1].get("reflectance", [])) != 5:
+                raise RuntimeError("Expected five reflectance readings")
+            if not reflectance and "reflectance" in result[1]:
+                raise RuntimeError("Expected reflectance to be disabled")
     digest, observation, rgb = result
     camera = observation["camera"]
     if args.ppm is not None:

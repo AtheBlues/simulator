@@ -266,7 +266,7 @@ impl<'a> Scene<'a> {
         }
     }
 
-    fn surface(&self, point: Point) -> (bool, bool) {
+    pub(crate) fn surface(&self, point: Point) -> (bool, bool) {
         let size = self.course.rules.tile_m;
         let cell = point.map(|v| (v / size).floor() as i32);
         let Some(segments) = self.cells.get(&cell) else {

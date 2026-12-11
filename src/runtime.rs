@@ -9,7 +9,6 @@ use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     f64::consts::PI,
     fs::{File, OpenOptions},
     io::{self, BufRead, Read, Write},
@@ -266,11 +265,8 @@ fn runtime_camera(camera: Option<Value>) -> Result<Camera> {
     Ok(camera)
 }
 
-type FloorSegments = HashMap<[i32; 2], Vec<(Point, Point)>>;
-
 struct Episode {
     course: Rc<Course>,
-    floor: FloorSegments,
     camera: Camera,
     sensors: Sensors,
     drive: Drive,
@@ -301,14 +297,8 @@ impl Episode {
             heading_rad: (ahead[1] - xy_m[1]).atan2(ahead[0] - xy_m[0]),
         };
         let (_, domain) = Scene::new(&course).sample(seed);
-        let floor = course
-            .route
-            .iter()
-            .map(|tile| (tile.cell, tile.segments(size)))
-            .collect();
         Ok(Self {
             course,
-            floor,
             camera,
             sensors,
             drive,
@@ -360,26 +350,7 @@ impl Episode {
         )
     }
 
-    fn floor_signal(&self, point: Point) -> f64 {
-        let cell = point.map(|v| (v / self.course.rules.tile_m).floor() as i32);
-        let Some(segments) = self.floor.get(&cell) else {
-            return self.sensors.ambient;
-        };
-        let on_line = segments.iter().any(|&(a, b)| {
-            let d = [b[0] - a[0], b[1] - a[1]];
-            let q = [point[0] - a[0], point[1] - a[1]];
-            let t = ((q[0] * d[0] + q[1] * d[1]) / (d[0] * d[0] + d[1] * d[1])).clamp(0.0, 1.0);
-            (q[0] - d[0] * t).powi(2) + (q[1] - d[1] * t).powi(2)
-                < (self.course.rules.line_m * 0.5).powi(2)
-        });
-        if on_line {
-            self.sensors.black
-        } else {
-            self.sensors.white
-        }
-    }
-
-    fn reflectance(&self) -> Vec<f64> {
+    fn reflectance(&self, scene: &Scene<'_>) -> Vec<f64> {
         let (sin, cos) = self.motion.pose.heading_rad.sin_cos();
         let [x, y] = self.motion.pose.xy_m;
         let r = self.sensors.radius_m;
@@ -396,7 +367,13 @@ impl Episode {
                 let samples = [[0.0, 0.0], [-dx, -dy], [dx, dy], [dy, -dx], [-dy, dx]];
                 let mean = samples
                     .into_iter()
-                    .map(|[dx, dy]| self.floor_signal([center[0] + dx, center[1] + dy]))
+                    .map(
+                        |[dx, dy]| match scene.surface([center[0] + dx, center[1] + dy]) {
+                            (_, true) => self.sensors.black,
+                            (true, false) => self.sensors.white,
+                            (false, false) => self.sensors.ambient,
+                        },
+                    )
                     .sum::<f64>()
                     / 5.0;
                 let noise = (2.0 * rng.random::<f64>() - 1.0) * self.sensors.noise_amplitude;
@@ -406,7 +383,8 @@ impl Episode {
     }
 
     fn observe(&self) -> (Value, Vec<u8>) {
-        let (rgb, _) = Scene::new(&self.course).render(
+        let scene = Scene::new(&self.course);
+        let (rgb, _) = scene.render(
             self.camera,
             self.motion.pose,
             self.domain,
@@ -422,7 +400,7 @@ impl Episode {
             }
         });
         if self.sensors.enabled {
-            observation["reflectance"] = json!(self.reflectance());
+            observation["reflectance"] = json!(self.reflectance(&scene));
         }
         if self.sensors.encoders {
             observation["wheel_rad_s"] = json!(
