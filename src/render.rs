@@ -536,12 +536,13 @@ mod tests {
             pitch_deg: 90.0,
             ..camera
         };
-        let boundary_variation =
-            RenderVariation::sample_for_camera(1234, boundary_camera).unwrap();
+        let boundary_variation = RenderVariation::sample_for_camera(1234, boundary_camera).unwrap();
         assert!(boundary_camera.pitch_deg + boundary_variation.camera_pitch_offset_deg <= 90.0);
-        assert!(scene
-            .render_with_variation(boundary_camera, pose, domain, boundary_variation, 5678)
-            .is_ok());
+        assert!(
+            scene
+                .render_with_variation(boundary_camera, pose, domain, boundary_variation, 5678)
+                .is_ok()
+        );
     }
 
     #[test]

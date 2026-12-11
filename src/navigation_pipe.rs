@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use anyhow::{Context, Result, ensure};
 use image::{GrayImage, RgbImage};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     ffi::OsString,
     io::{BufReader, BufWriter, Read, Write},
@@ -10,8 +12,6 @@ use std::{
     thread::{self, JoinHandle},
     time::Duration,
 };
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 
 pub(super) struct MaskProcess {
     child: Option<Child>,

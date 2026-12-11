@@ -120,9 +120,7 @@ fn extract_line(
                 continue;
             };
             let width_m = (a[0] - b[0]).hypot(a[1] - b[1]);
-            if !(0.004..=0.052).contains(&width_m)
-                || !(MIN_FORWARD_M..=0.185).contains(&forward)
-            {
+            if !(0.004..=0.052).contains(&width_m) || !(MIN_FORWARD_M..=0.185).contains(&forward) {
                 continue;
             }
             let luminance = (start..x).map(|p| u32::from(pixel(p, y))).sum::<u32>() / (x - start);
