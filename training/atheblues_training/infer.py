@@ -46,7 +46,8 @@ def run(checkpoint, source, output, device="cpu"):
             outputs = [output / f"{source.stem}.png"]
         results_path = None
 
-    reject_input_overwrite(frames, outputs)
+    destinations = [*outputs, *([results_path] if results_path is not None else [])]
+    reject_input_overwrite(frames, destinations)
     if is_sequence or output.suffix.lower() != ".png" or output.is_dir():
         output.mkdir(parents=True, exist_ok=True)
     else:

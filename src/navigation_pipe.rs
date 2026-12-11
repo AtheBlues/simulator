@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use image::{GrayImage, RgbImage};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -10,18 +10,96 @@ use std::{
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, Sender},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+
+#[cfg(unix)]
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+#[cfg(unix)]
+static ACTIVE_PROCESS_GROUP: AtomicI32 = AtomicI32::new(0);
+
+#[cfg(unix)]
+struct InterruptGuard {
+    previous: libc::sigaction,
+}
+
+#[cfg(unix)]
+impl InterruptGuard {
+    fn install() -> Result<Self> {
+        INTERRUPTED.store(false, Ordering::SeqCst);
+        ACTIVE_PROCESS_GROUP.store(0, Ordering::SeqCst);
+
+        // SAFETY: a zeroed sigaction is initialized below before it is installed.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = forward_sigint as libc::sighandler_t;
+        action.sa_flags = 0;
+        // SAFETY: action.sa_mask points to a valid sigset_t.
+        unsafe { libc::sigemptyset(&mut action.sa_mask) };
+
+        // SAFETY: both pointers are valid for the duration of the call.
+        let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
+        if unsafe { libc::sigaction(libc::SIGINT, &action, &mut previous) } == -1 {
+            return Err(std::io::Error::last_os_error()).context("installing SIGINT handler");
+        }
+        Ok(Self { previous })
+    }
+
+    fn set_process_group(&self, process_group: u32) {
+        ACTIVE_PROCESS_GROUP.store(process_group as libc::pid_t, Ordering::SeqCst);
+        // A Ctrl-C can arrive while spawn() is running, before the child PID is known.
+        // Forward that already-observed interrupt as soon as its process group exists.
+        if INTERRUPTED.load(Ordering::SeqCst) {
+            // SAFETY: the child owns a process group whose ID is its positive PID.
+            unsafe { libc::kill(-(process_group as libc::pid_t), libc::SIGINT) };
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for InterruptGuard {
+    fn drop(&mut self) {
+        ACTIVE_PROCESS_GROUP.store(0, Ordering::SeqCst);
+        // SAFETY: previous was returned by sigaction when this guard installed its handler.
+        unsafe { libc::sigaction(libc::SIGINT, &self.previous, std::ptr::null_mut()) };
+    }
+}
+
+#[cfg(unix)]
+extern "C" fn forward_sigint(_: libc::c_int) {
+    INTERRUPTED.store(true, Ordering::SeqCst);
+    let process_group = ACTIVE_PROCESS_GROUP.load(Ordering::SeqCst);
+    if process_group > 0 {
+        // SAFETY: kill() is async-signal-safe and the negated child PID targets its process group.
+        unsafe { libc::kill(-process_group, libc::SIGINT) };
+    }
+}
+
+#[cfg(unix)]
+fn was_interrupted() -> bool {
+    INTERRUPTED.load(Ordering::SeqCst)
+}
+
+#[cfg(not(unix))]
+fn was_interrupted() -> bool {
+    false
+}
 
 pub(super) struct MaskProcess {
     child: Option<Child>,
     requests: Option<Sender<RgbImage>>,
     masks: Receiver<Result<GrayImage>>,
     worker: Option<JoinHandle<()>>,
+    #[cfg(unix)]
+    _interrupt: InterruptGuard,
 }
 
 impl MaskProcess {
     pub(super) fn spawn(program: &Path, args: &[OsString]) -> Result<Self> {
+        #[cfg(unix)]
+        let interrupt = InterruptGuard::install()?;
+
         let mut command = Command::new(program);
         command
             .args(args)
@@ -32,6 +110,8 @@ impl MaskProcess {
         let mut child = command
             .spawn()
             .with_context(|| format!("starting perception program {}", program.display()))?;
+        #[cfg(unix)]
+        interrupt.set_process_group(child.id());
         let mut input = BufWriter::new(child.stdin.take().expect("piped stdin"));
         let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
         let (requests, frames) = mpsc::channel::<RgbImage>();
@@ -45,12 +125,16 @@ impl MaskProcess {
                 }
             }
         });
-        Ok(Self {
+        let process = Self {
             child: Some(child),
             requests: Some(requests),
             masks,
             worker: Some(worker),
-        })
+            #[cfg(unix)]
+            _interrupt: interrupt,
+        };
+        ensure!(!was_interrupted(), "interrupted while starting perception process");
+        Ok(process)
     }
 
     pub(super) fn mask(&mut self, frame: &RgbImage) -> Result<GrayImage> {
@@ -59,9 +143,27 @@ impl MaskProcess {
             .context("perception process is closed")?
             .send(frame.clone())
             .context("perception process exited before receiving a frame")?;
-        self.masks
-            .recv_timeout(Duration::from_secs(15))
-            .context("waiting up to 15 seconds for the perception process")?
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            ensure!(!was_interrupted(), "interrupted while waiting for the perception process");
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(anyhow!("waiting up to 15 seconds for the perception process"));
+            }
+            match self.masks.recv_timeout(remaining.min(Duration::from_millis(50))) {
+                Ok(result) => {
+                    ensure!(
+                        !was_interrupted(),
+                        "interrupted while waiting for the perception process"
+                    );
+                    return result;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(anyhow!("perception process exited before returning a mask"));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
     }
 }
 

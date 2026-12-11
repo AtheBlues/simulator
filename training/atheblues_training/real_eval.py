@@ -105,9 +105,13 @@ def evaluate_capture(predictor, root, split="test", predictions=None):
             for row in selected
         }
         input_paths = [
-            path
-            for row in rows
-            for path in (row["image_path"], row["mask_path"])
+            root / "capture.json",
+            root / "samples.jsonl",
+            *(
+                path
+                for row in rows
+                for path in (row["image_path"], row["mask_path"])
+            ),
         ]
         reject_input_overwrite(input_paths, prediction_paths.values())
         output.mkdir(parents=True, exist_ok=True)

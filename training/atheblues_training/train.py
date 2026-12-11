@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -67,23 +68,7 @@ def publish_checkpoint(checkpoint, manifest_path, weights, manifest):
             raise
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--dataset", required=True)
-    parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
-    parser.add_argument("--epochs", type=int, default=2)
-    parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--workers", type=int, default=0)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--width", type=int, default=128)
-    parser.add_argument("--height", type=int, default=96)
-    parser.add_argument("--channels", type=int, default=12)
-    parser.add_argument("--overfit", type=int, default=0, help="Train and score on the first N training frames")
-    args = parser.parse_args()
-    if min(args.epochs, args.batch_size, args.channels) < 1 or min(args.workers, args.overfit) < 0:
-        parser.error("Invalid training counts")
-    checkpoint = Path(args.checkpoint)
+def train_checkpoint(args, checkpoint, parser):
     if checkpoint.exists():
         parser.error("Checkpoint already exists; choose a new path or remove the old checkpoint")
     manifest_path = Path(str(checkpoint) + ".manifest.json")
@@ -192,6 +177,32 @@ def main():
         "runtime": {"python": platform.python_version(), "torch": torch.__version__, "platform": sys.platform},
     }
     publish_checkpoint(checkpoint, manifest_path, weights, manifest)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dataset", required=True)
+    parser.add_argument("--checkpoint", required=True)
+    parser.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
+    parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--workers", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--width", type=int, default=128)
+    parser.add_argument("--height", type=int, default=96)
+    parser.add_argument("--channels", type=int, default=12)
+    parser.add_argument("--overfit", type=int, default=0, help="Train and score on the first N training frames")
+    args = parser.parse_args()
+    if min(args.epochs, args.batch_size, args.channels) < 1 or min(args.workers, args.overfit) < 0:
+        parser.error("Invalid training counts")
+    checkpoint = Path(args.checkpoint).resolve()
+    lock_path = checkpoint.with_name(checkpoint.name + ".lock")
+    with lock_path.open("a+b") as lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error(f"A training run is already active for checkpoint: {checkpoint}")
+        train_checkpoint(args, checkpoint, parser)
 
 
 if __name__ == "__main__":

@@ -4,3 +4,4 @@
 __pycache__/
 *.safetensors
 *.safetensors.manifest.json
+*.safetensors.lock
