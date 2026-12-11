@@ -3,6 +3,8 @@ use anyhow::{Context, Result, anyhow, ensure};
 use image::{GrayImage, RgbImage};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::{
     ffi::OsString,
     io::{BufReader, BufWriter, Read, Write},
@@ -12,9 +14,6 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-#[cfg(unix)]
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-
 #[cfg(unix)]
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
@@ -133,7 +132,10 @@ impl MaskProcess {
             #[cfg(unix)]
             _interrupt: interrupt,
         };
-        ensure!(!was_interrupted(), "interrupted while starting perception process");
+        ensure!(
+            !was_interrupted(),
+            "interrupted while starting perception process"
+        );
         Ok(process)
     }
 
@@ -145,12 +147,20 @@ impl MaskProcess {
             .context("perception process exited before receiving a frame")?;
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
-            ensure!(!was_interrupted(), "interrupted while waiting for the perception process");
+            ensure!(
+                !was_interrupted(),
+                "interrupted while waiting for the perception process"
+            );
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(anyhow!("waiting up to 15 seconds for the perception process"));
+                return Err(anyhow!(
+                    "waiting up to 15 seconds for the perception process"
+                ));
             }
-            match self.masks.recv_timeout(remaining.min(Duration::from_millis(50))) {
+            match self
+                .masks
+                .recv_timeout(remaining.min(Duration::from_millis(50)))
+            {
                 Ok(result) => {
                     ensure!(
                         !was_interrupted(),
