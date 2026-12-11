@@ -6,6 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 from .inference import load_predictor
+from .paths import reject_input_overwrite
 
 
 IMAGE_SUFFIXES = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff"}
@@ -34,19 +35,22 @@ def run(checkpoint, source, output, device="cpu"):
     if is_sequence:
         if output.suffix.lower() == ".png":
             raise ValueError("Sequence output must be a directory")
-        output.mkdir(parents=True, exist_ok=True)
         outputs = [output / f"{frame.stem}.png" for frame in frames]
         if len({path.name for path in outputs}) != len(outputs):
             raise ValueError("Sequence contains duplicate file stems")
         results_path = output / "predictions.jsonl"
     else:
         if output.suffix.lower() == ".png" and not output.is_dir():
-            output.parent.mkdir(parents=True, exist_ok=True)
             outputs = [output]
         else:
-            output.mkdir(parents=True, exist_ok=True)
             outputs = [output / f"{source.stem}.png"]
         results_path = None
+
+    reject_input_overwrite(frames, outputs)
+    if is_sequence or output.suffix.lower() != ".png" or output.is_dir():
+        output.mkdir(parents=True, exist_ok=True)
+    else:
+        output.parent.mkdir(parents=True, exist_ok=True)
 
     predictor = load_predictor(checkpoint, device)
     records = []

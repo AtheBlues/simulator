@@ -177,6 +177,16 @@ impl RenderVariation {
         }
     }
 
+    /// Sample repeatable variation while keeping the resulting camera pitch valid.
+    pub fn sample_for_camera(seed: u64, camera: Camera) -> Result<Self> {
+        camera.validate()?;
+        let mut variation = Self::sample(seed);
+        variation.camera_pitch_offset_deg = variation
+            .camera_pitch_offset_deg
+            .clamp(-camera.pitch_deg, 90.0 - camera.pitch_deg);
+        Ok(variation)
+    }
+
     fn validate(self) -> Result<()> {
         let values = [
             self.camera_height_offset_m,
@@ -507,7 +517,7 @@ mod tests {
             serde_json::from_str(include_str!("../configs/cameras/default.json")).unwrap();
         let scene = Scene::new(&course);
         let (pose, domain) = scene.sample(42);
-        let variation = RenderVariation::sample(1234);
+        let variation = RenderVariation::sample_for_camera(1234, camera).unwrap();
         assert_eq!(variation, RenderVariation::sample(1234));
         assert_ne!(variation, RenderVariation::sample(1235));
 
@@ -521,6 +531,17 @@ mod tests {
         assert_eq!(mask, again_mask);
         assert!(mask.pixels().all(|pixel| pixel[0] <= 1));
         assert!(mask.pixels().any(|pixel| pixel[0] == 1));
+
+        let boundary_camera = Camera {
+            pitch_deg: 90.0,
+            ..camera
+        };
+        let boundary_variation =
+            RenderVariation::sample_for_camera(1234, boundary_camera).unwrap();
+        assert!(boundary_camera.pitch_deg + boundary_variation.camera_pitch_offset_deg <= 90.0);
+        assert!(scene
+            .render_with_variation(boundary_camera, pose, domain, boundary_variation, 5678)
+            .is_ok());
     }
 
     #[test]

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import hashlib
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -20,6 +21,27 @@ class Predictor:
         torch.set_num_threads(1)
         with safe_open(self.checkpoint, framework="pt", device="cpu") as weights:
             metadata = weights.metadata() or {}
+            manifest_schema = metadata.get("model_manifest_schema")
+            if manifest_schema is not None:
+                if manifest_schema != "1":
+                    raise ValueError(f"Unsupported model manifest schema: {manifest_schema}")
+                manifest_path = Path(str(self.checkpoint) + ".manifest.json")
+                try:
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as error:
+                    raise ValueError("Checkpoint is missing a valid provenance manifest") from error
+                if (
+                    not isinstance(manifest, dict)
+                    or manifest.get("schema") != 1
+                    or manifest.get("weights") != self.checkpoint.name
+                ):
+                    raise ValueError("Checkpoint provenance manifest does not match the weights")
+                digest = hashlib.sha256()
+                with self.checkpoint.open("rb") as file:
+                    for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                if manifest.get("weights_sha256") != digest.hexdigest():
+                    raise ValueError("Checkpoint provenance manifest checksum does not match the weights")
             try:
                 self.width = int(metadata["width"])
                 self.height = int(metadata["height"])

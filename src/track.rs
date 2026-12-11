@@ -321,10 +321,14 @@ mod tests {
                 segments[1].0[1] - segments[0].1[1],
             ];
             assert!((omitted[0].hypot(omitted[1]) - gap).abs() < 1e-12);
-            let center = tile.path(0.5, size);
-            for endpoint in [segments[0].1, segments[1].0] {
-                let delta = [endpoint[0] - center[0], endpoint[1] - center[1]];
-                assert!((delta[0].hypot(delta[1]) - gap * 0.5).abs() < 1e-12);
+            let entry_endpoint = tile.path(0.5 - gap / (2.0 * size), size);
+            let exit_endpoint = tile.path(0.5 + gap / (2.0 * size), size);
+            for (endpoint, expected) in [
+                (segments[0].1, entry_endpoint),
+                (segments[1].0, exit_endpoint),
+            ] {
+                let delta = [endpoint[0] - expected[0], endpoint[1] - expected[1]];
+                assert!(delta[0].hypot(delta[1]) < 1e-12);
             }
         }
     }

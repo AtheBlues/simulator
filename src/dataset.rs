@@ -46,7 +46,7 @@ impl RenderProfile {
                 camera,
                 pose,
                 domain,
-                RenderVariation::sample(variation_seed),
+                RenderVariation::sample_for_camera(variation_seed, camera)?,
                 seed,
             ),
         }

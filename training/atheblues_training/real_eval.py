@@ -9,6 +9,7 @@ from PIL import Image
 
 from .evaluate import confusion_for, scores_for
 from .inference import load_predictor
+from .paths import reject_input_overwrite
 from .data import tensor
 
 
@@ -97,7 +98,18 @@ def evaluate_capture(predictor, root, split="test", predictions=None):
     if not selected:
         raise ValueError(f"Capture set has no samples in split: {split}")
     output = Path(predictions).resolve() if predictions else None
+    prediction_paths = {}
     if output:
+        prediction_paths = {
+            row["sample_id"]: output / f"{row['sample_id']}.png"
+            for row in selected
+        }
+        input_paths = [
+            path
+            for row in rows
+            for path in (row["image_path"], row["mask_path"])
+        ]
+        reject_input_overwrite(input_paths, prediction_paths.values())
         output.mkdir(parents=True, exist_ok=True)
 
     total = torch.zeros((2, 2), dtype=torch.long)
@@ -126,7 +138,7 @@ def evaluate_capture(predictor, root, split="test", predictions=None):
         session_counts[session] += 1
         confidence_sum += confidence
         if output:
-            prediction.save(output / f"{row['sample_id']}.png", format="PNG")
+            prediction.save(prediction_paths[row["sample_id"]], format="PNG")
 
     return {
         "split": split,

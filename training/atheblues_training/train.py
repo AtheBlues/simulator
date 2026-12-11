@@ -2,8 +2,10 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
 import sys
+import tempfile
 from pathlib import Path
 
 import torch
@@ -40,6 +42,31 @@ def dataset_provenance(root):
     }
 
 
+def publish_checkpoint(checkpoint, manifest_path, weights, manifest):
+    with tempfile.TemporaryDirectory(prefix=f".{checkpoint.name}.", dir=checkpoint.parent) as staging:
+        staged_checkpoint = Path(staging) / checkpoint.name
+        with staged_checkpoint.open("xb") as file:
+            file.write(weights)
+            file.flush()
+            os.fsync(file.fileno())
+        manifest["weights_sha256"] = sha256_file(staged_checkpoint)
+        staged_manifest = Path(staging) / manifest_path.name
+        with staged_manifest.open("x", encoding="utf-8") as file:
+            json.dump(manifest, file, indent=2, sort_keys=True)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        manifest_published = False
+        try:
+            os.link(staged_manifest, manifest_path)
+            manifest_published = True
+            os.link(staged_checkpoint, checkpoint)
+        except OSError:
+            if manifest_published:
+                manifest_path.unlink(missing_ok=True)
+            raise
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", required=True)
@@ -58,10 +85,17 @@ def main():
         parser.error("Invalid training counts")
     checkpoint = Path(args.checkpoint)
     if checkpoint.exists():
-        parser.error("Checkpoint already exists")
+        parser.error("Checkpoint already exists; choose a new path or remove the old checkpoint")
     manifest_path = Path(str(checkpoint) + ".manifest.json")
     if manifest_path.exists():
-        parser.error("Checkpoint manifest already exists")
+        try:
+            orphan = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            parser.error("Checkpoint manifest already exists and is not a recoverable orphan")
+        if isinstance(orphan, dict) and orphan.get("schema") == 1 and orphan.get("weights") == checkpoint.name:
+            manifest_path.unlink()
+        else:
+            parser.error("Checkpoint manifest already exists")
     torch.set_num_threads(1)
     torch.manual_seed(args.seed)
     torch.use_deterministic_algorithms(True)
@@ -107,13 +141,11 @@ def main():
         "batch_size": str(args.batch_size),
         "workers": str(args.workers),
     }
-    with checkpoint.open("xb") as file:
-        file.write(save(state, metadata=metadata))
+    weights = save(state, metadata=metadata)
     manifest = {
         "schema": 1,
         "model_version": "segmenter-v1",
         "weights": checkpoint.name,
-        "weights_sha256": sha256_file(checkpoint),
         "architecture": {"name": "Segmenter", "channels": args.channels},
         "input": {
             "width": args.width,
@@ -159,9 +191,7 @@ def main():
         },
         "runtime": {"python": platform.python_version(), "torch": torch.__version__, "platform": sys.platform},
     }
-    with manifest_path.open("x", encoding="utf-8") as file:
-        json.dump(manifest, file, indent=2, sort_keys=True)
-        file.write("\n")
+    publish_checkpoint(checkpoint, manifest_path, weights, manifest)
 
 
 if __name__ == "__main__":

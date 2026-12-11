@@ -10,9 +10,11 @@ use std::{
     thread::{self, JoinHandle},
     time::Duration,
 };
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 
 pub(super) struct MaskProcess {
-    child: Child,
+    child: Option<Child>,
     requests: Option<Sender<RgbImage>>,
     masks: Receiver<Result<GrayImage>>,
     worker: Option<JoinHandle<()>>,
@@ -20,10 +22,14 @@ pub(super) struct MaskProcess {
 
 impl MaskProcess {
     pub(super) fn spawn(program: &Path, args: &[OsString]) -> Result<Self> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(args)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::piped());
+        #[cfg(unix)]
+        command.process_group(0);
+        let mut child = command
             .spawn()
             .with_context(|| format!("starting perception program {}", program.display()))?;
         let mut input = BufWriter::new(child.stdin.take().expect("piped stdin"));
@@ -40,7 +46,7 @@ impl MaskProcess {
             }
         });
         Ok(Self {
-            child,
+            child: Some(child),
             requests: Some(requests),
             masks,
             worker: Some(worker),
@@ -62,10 +68,27 @@ impl MaskProcess {
 impl Drop for MaskProcess {
     fn drop(&mut self) {
         self.requests.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(mut child) = self.child.take() {
+            #[cfg(unix)]
+            // SAFETY: the child was assigned its own process group at spawn;
+            // its OS process ID is a valid positive pid_t for that group.
+            unsafe {
+                let process_group = -(child.id() as libc::pid_t);
+                let _ = libc::kill(process_group, libc::SIGKILL);
+            }
+            let _ = child.kill();
+            let _ = thread::Builder::new()
+                .name("mask-process-reaper".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+        }
+        // Join only if it already stopped; a broken external process cannot
+        // make this destructor wait indefinitely.
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            if worker.is_finished() {
+                let _ = worker.join();
+            }
         }
     }
 }

@@ -62,6 +62,10 @@ class RealEvaluationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "leaks across splits"):
             read_capture_set(self.root)
 
+    def test_predictions_cannot_overwrite_capture_masks(self):
+        with self.assertRaisesRegex(ValueError, "overwrite an input file"):
+            evaluate_capture(EncodedMaskPredictor(), self.root, predictions=self.root / "masks")
+
 
 if __name__ == "__main__":
     unittest.main()

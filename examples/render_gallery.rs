@@ -57,10 +57,23 @@ where
 }
 
 fn main() -> Result<()> {
-    let out = std::env::args()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/tmp/atheblues-m1-render-gallery"));
+    let requested_out = std::env::args().nth(1).map(PathBuf::from);
+    let default_out = if requested_out.is_none() {
+        Some(
+            tempfile::Builder::new()
+                .prefix("atheblues-m1-render-gallery-")
+                .tempdir()?,
+        )
+    } else {
+        None
+    };
+    let out = requested_out.unwrap_or_else(|| {
+        default_out
+            .as_ref()
+            .expect("default output directory was created")
+            .path()
+            .to_path_buf()
+    });
     fs::create_dir_all(&out)?;
 
     let rules: Rules = serde_json::from_str(include_str!("../configs/rules/rcj-2027.json"))?;
@@ -84,7 +97,7 @@ fn main() -> Result<()> {
     });
 
     for (index, seed) in VARIATION_SEEDS.into_iter().enumerate() {
-        let variation = RenderVariation::sample(seed);
+        let variation = RenderVariation::sample_for_camera(seed, camera)?;
         let (rgb, mask) = scene.render_with_variation(camera, pose, domain, variation, seed)?;
         let top = camera.height * (index as u32 + 1);
         blit(&mut gallery, &rgb, 0, top);
@@ -98,13 +111,17 @@ fn main() -> Result<()> {
     gallery.save(out.join("gallery.png"))?;
     scene.overview().save(out.join("course.png"))?;
 
-    let inputs: Vec<_> = (0..BENCHMARK_ITERATIONS)
-        .map(|index| {
-            let seed = 10_000 + index as u64;
-            let (pose, domain) = scene.sample(seed);
-            (pose, domain, RenderVariation::sample(seed), seed)
-        })
-        .collect();
+    let mut inputs = Vec::with_capacity(BENCHMARK_ITERATIONS);
+    for index in 0..BENCHMARK_ITERATIONS {
+        let seed = 10_000 + index as u64;
+        let (pose, domain) = scene.sample(seed);
+        inputs.push((
+            pose,
+            domain,
+            RenderVariation::sample_for_camera(seed, camera)?,
+            seed,
+        ));
+    }
     let baseline_rate = render_rate(&inputs, |pose, domain, _, seed| {
         let (rgb, mask) = scene.render(camera, pose, domain, seed);
         black_box((rgb.as_raw()[0], mask.as_raw()[0]));
@@ -141,5 +158,8 @@ fn main() -> Result<()> {
     println!("gallery: {}", out.join("gallery.png").display());
     println!("course: {}", out.join("course.png").display());
     println!("M0: {baseline_rate:.1} samples/s; varied: {varied_rate:.1} samples/s");
+    if let Some(default_out) = default_out {
+        let _ = default_out.keep();
+    }
     Ok(())
 }

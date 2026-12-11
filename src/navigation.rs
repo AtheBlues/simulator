@@ -18,6 +18,7 @@ const DT: f64 = STEP_MS as f64 / 1000.0;
 const MAX_SPEED: f64 = 0.19;
 const MAX_TURN: f64 = 2.4;
 const MAX_WHEEL_SPEED: f64 = 0.30;
+const MIN_FORWARD_M: f64 = 0.01;
 #[cfg(test)]
 fn camera() -> Result<Camera> {
     Ok(crate::robot::RobotProfile::load(None)?.camera)
@@ -119,7 +120,9 @@ fn extract_line(
                 continue;
             };
             let width_m = (a[0] - b[0]).hypot(a[1] - b[1]);
-            if !(0.004..=0.052).contains(&width_m) || !(0.0..=0.185).contains(&forward) {
+            if !(0.004..=0.052).contains(&width_m)
+                || !(MIN_FORWARD_M..=0.185).contains(&forward)
+            {
                 continue;
             }
             let luminance = (start..x).map(|p| u32::from(pixel(p, y))).sum::<u32>() / (x - start);
@@ -226,7 +229,7 @@ impl Controller {
             *stamp == tick
                 && o.forward_m.is_finite()
                 && o.right_m.is_finite()
-                && (0.01..=1.0).contains(&o.forward_m)
+                && (MIN_FORWARD_M..=1.0).contains(&o.forward_m)
                 && o.right_m.abs() <= 1.0
                 && (0.25..=1.0).contains(&o.confidence)
         }) {
@@ -308,6 +311,38 @@ mod tests {
         ] {
             assert!(backend.observe(&rgb).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn near_field_runs_do_not_hide_a_usable_target() {
+        let camera: Camera = serde_json::from_value(serde_json::json!({
+            "width": 96,
+            "height": 72,
+            "fx": 100.0,
+            "fy": 100.0,
+            "cx": 48.0,
+            "cy": 36.0,
+            "height_m": 0.17,
+            "pitch_deg": 90.0,
+            "yaw_deg": 0.0,
+            "roll_deg": 0.0,
+            "forward_m": 0.005,
+            "right_m": 0.0
+        }))
+        .unwrap();
+        let observation = extract_line(
+            camera,
+            |x, y| {
+                let near = matches!(y, 33 | 35 | 37) && (45..52).contains(&x);
+                let usable = matches!(y, 27 | 29 | 31) && (65..72).contains(&x);
+                if near || usable { 0 } else { 255 }
+            },
+            76,
+            19,
+        )
+        .unwrap();
+        assert!(observation.forward_m >= MIN_FORWARD_M);
+        assert!(observation.right_m.abs() > 0.01);
     }
 
     #[test]

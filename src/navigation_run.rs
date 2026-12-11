@@ -356,7 +356,7 @@ fn run(
                 course.seed,
             )?;
             if frames {
-                rgb.save(frame_dir.join(frame_name(tick)))?;
+                save_rgb_png(&frame_dir.join(frame_name(tick)), &rgb)?;
             }
             backend.observe(&rgb)?
         } else {
@@ -405,8 +405,24 @@ fn run(
     metrics.progress_m = route.progress - initial_progress;
     metrics.rms_cross_track_m = (metrics.rms_cross_track_m / metrics.steps as f64).sqrt();
     log.flush()?;
-    trace.save(case_dir.join(format!("{prefix}-trace.png")))?;
+    save_rgb_png(&case_dir.join(format!("{prefix}-trace.png")), &trace)?;
     Ok(metrics)
+}
+
+fn save_rgb_png(path: &Path, image: &image::RgbImage) -> Result<()> {
+    use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+    use std::{fs::OpenOptions, io::BufWriter};
+
+    let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let mut writer = BufWriter::new(file);
+    PngEncoder::new(&mut writer).write_image(
+        image.as_raw(),
+        image.width(),
+        image.height(),
+        ExtendedColorType::Rgb8,
+    )?;
+    writer.flush()?;
+    Ok(())
 }
 
 const HOLDOUT_SEEDS: [u64; 6] = [11001, 11002, 11003, 11004, 11006, 11007];
@@ -491,13 +507,15 @@ pub fn simulate(args: SimulateArgs) -> Result<()> {
         oracle_completed: 0,
         cases: Vec::new(),
     };
-    let mut backend = args.mask.backend(robot.camera)?;
     for (name, course) in courses {
         course.validate()?;
         let dir = args.out.join(&name);
         fs::create_dir(&dir)?;
         write_json(&dir.join("course.json"), &course)?;
-        let pixel = run(&course, &dir, &args, &robot, Some(backend.as_mut()))?;
+        let pixel = {
+            let mut backend = args.mask.backend(robot.camera)?;
+            run(&course, &dir, &args, &robot, Some(backend.as_mut()))?
+        };
         let oracle_diagnostic = run(&course, &dir, &args, &robot, None)?;
         report.pixel_completed += usize::from(pixel.outcome == Outcome::Completed);
         report.oracle_completed += usize::from(oracle_diagnostic.outcome == Outcome::Completed);

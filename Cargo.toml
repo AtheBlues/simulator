@@ -8,6 +8,7 @@ license = "AGPL-3.0-only"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+libc = "0.2"
 rand = "0.9"
 rand_chacha = "0.9"
 rayon = "1"

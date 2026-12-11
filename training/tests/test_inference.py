@@ -42,6 +42,8 @@ class InferenceTest(unittest.TestCase):
         self.assertEqual(set(mask.getdata()), {0, 1})
         self.assertEqual(mask.getpixel((1, 8)), 0)
         self.assertEqual(mask.getpixel((10, 8)), 1)
+        self.assertEqual(mask.getpixel((1, 0)), 0)
+        self.assertEqual(mask.getpixel((1, 15)), 0)
         self.assertGreaterEqual(confidence, 0.0)
         self.assertLessEqual(confidence, 1.0)
 
@@ -60,6 +62,27 @@ class InferenceTest(unittest.TestCase):
                 self.assertEqual(mask.mode, "L")
                 self.assertEqual(mask.size, source.size)
                 self.assertLessEqual(mask.getextrema()[1], 1)
+
+    def test_cli_rejects_output_that_aliases_an_input_frame(self):
+        source = self.root / "source.png"
+        Image.new("RGB", (12, 8), (40, 50, 60)).save(source)
+        with self.assertRaisesRegex(ValueError, "overwrite an input file"):
+            run(self.checkpoint, source, source)
+        with Image.open(source) as image:
+            self.assertEqual(image.mode, "RGB")
+
+    def test_manifested_checkpoint_requires_its_provenance_sidecar(self):
+        checkpoint = self.root / "manifested.safetensors"
+        checkpoint.write_bytes(save(Segmenter(2).state_dict(), metadata={
+            "channels": "2",
+            "width": "16",
+            "height": "16",
+            "class_ids": "[0,1]",
+            "model_version": "segmenter-v1",
+            "model_manifest_schema": "1",
+        }))
+        with self.assertRaisesRegex(ValueError, "missing a valid provenance manifest"):
+            load_predictor(checkpoint)
 
 
 if __name__ == "__main__":
