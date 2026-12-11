@@ -32,6 +32,9 @@ pub enum Kind {
     Straight,
     Corner,
     Junction,
+    /// A planar T-intersection. `rotation` names the missing arm; all other
+    /// arms are rendered, while `entry` and `exit` select the traversed path.
+    Intersection,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -66,6 +69,19 @@ impl Tile {
     pub fn path(&self, t: f64, size: f64) -> Point {
         let a = self.point(self.entry, size);
         let b = self.point(self.exit, size);
+        if self.kind == Kind::Intersection {
+            let center = self.center(size);
+            if t < 0.5 {
+                return [
+                    a[0] + (center[0] - a[0]) * (t * 2.0),
+                    a[1] + (center[1] - a[1]) * (t * 2.0),
+                ];
+            }
+            return [
+                center[0] + (b[0] - center[0]) * ((t - 0.5) * 2.0),
+                center[1] + (b[1] - center[1]) * ((t - 0.5) * 2.0),
+            ];
+        }
         if self.kind != Kind::Corner {
             return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
         }
@@ -86,6 +102,13 @@ impl Tile {
                 (self.path(0.0, size), self.path(0.5 - half, size)),
                 (self.path(0.5 + half, size), self.path(1.0, size)),
             ];
+        }
+        if self.kind == Kind::Intersection {
+            let center = self.center(size);
+            return (0..4)
+                .filter(|&port| port != self.rotation)
+                .map(|port| (center, self.point(port, size)))
+                .collect();
         }
         let count = if self.kind == Kind::Corner { 16 } else { 1 };
         let mut segments: Vec<_> = (0..count)
@@ -109,9 +132,108 @@ impl Tile {
         }
         segments
     }
+
+    /// Position of the direction marker used by the planar T-intersection
+    /// fixtures. The 25 mm square sits just before the center and on the side
+    /// of the selected turn. This is a deterministic fixture convention, not
+    /// a complete encoding of every rule-diagram marker configuration.
+    pub fn marker_center(&self, size: f64, marker_size: f64) -> Option<Point> {
+        if self.kind != Kind::Intersection {
+            return None;
+        }
+        let incoming = [self.entry, self.exit]
+            .into_iter()
+            .find(|&port| port != self.rotation)?;
+        let outgoing = if incoming == self.entry {
+            self.exit
+        } else {
+            self.entry
+        };
+        let forward_port = (incoming + 2) % 4;
+        let turn = (outgoing + 4 - forward_port) % 4;
+        let forward = [
+            -f64::from(DIRECTIONS[incoming][0]),
+            -f64::from(DIRECTIONS[incoming][1]),
+        ];
+        let side = match turn {
+            // Port order is clockwise in the X-east/Y-south world frame.
+            1 => [-forward[1], forward[0]],
+            3 => [forward[1], -forward[0]],
+            _ => return None,
+        };
+        let center = self.center(size);
+        let before_center = size * 0.35;
+        let side_offset = marker_size * 0.5 + 0.018;
+        Some([
+            center[0] - forward[0] * before_center + side[0] * side_offset,
+            center[1] - forward[1] * before_center + side[1] * side_offset,
+        ])
+    }
 }
 
 impl Course {
+    /// Return a small mirrored pair for rendering and geometry checks.
+    ///
+    /// Both courses contain an approach, a three-arm T-intersection, an exit
+    /// arm and a quadratic corner. `mirrored == false` selects the east arm
+    /// (the robot's left when approaching south); `true` reflects the layout
+    /// and selects the west arm. The geometry is planar.
+    #[allow(dead_code)] // Used by the gallery now and the fixture CLI after integration.
+    pub fn mirrored_fixture(mirrored: bool) -> Self {
+        const RULE_SOURCE: &str =
+            "https://junior.robocup.org/wp-content/uploads/2026/11/RCJRescueLine2027-final.pdf";
+        let branch_cell = if mirrored { [1, 1] } else { [3, 1] };
+        let (intersection_exit, branch_entry, branch_exit) =
+            if mirrored { (3, 1, 3) } else { (1, 3, 1) };
+        let course = Self {
+            schema: 2,
+            seed: u64::from(mirrored),
+            rules: Rules {
+                id: "rcj-2027-flat-v1".into(),
+                tile_m: 0.30,
+                line_m: 0.015,
+                source: RULE_SOURCE.into(),
+            },
+            grid: 5,
+            route: vec![
+                Tile {
+                    cell: [2, 0],
+                    kind: Kind::Straight,
+                    rotation: 0,
+                    entry: 0,
+                    exit: 2,
+                    gap_m: 0.0,
+                },
+                Tile {
+                    cell: [2, 1],
+                    kind: Kind::Intersection,
+                    rotation: 2,
+                    entry: 0,
+                    exit: intersection_exit,
+                    gap_m: 0.0,
+                },
+                Tile {
+                    cell: branch_cell,
+                    kind: Kind::Straight,
+                    rotation: branch_entry,
+                    entry: branch_entry,
+                    exit: branch_exit,
+                    gap_m: 0.0,
+                },
+                Tile {
+                    cell: if mirrored { [0, 1] } else { [4, 1] },
+                    kind: Kind::Corner,
+                    rotation: if mirrored { 1 } else { 2 },
+                    entry: if mirrored { 1 } else { 3 },
+                    exit: 2,
+                    gap_m: 0.0,
+                },
+            ],
+        };
+        debug_assert!(course.validate().is_ok());
+        course
+    }
+
     pub fn generate(seed: u64, length: usize, grid: i32, rules: Rules) -> Result<Self> {
         ensure!(
             (3..=128).contains(&grid)
@@ -177,7 +299,7 @@ impl Course {
         let size = self.rules.tile_m;
         let width = self.rules.line_m;
         ensure!(
-            self.schema == 1
+            (1..=2).contains(&self.schema)
                 && (3..=128).contains(&self.grid)
                 && (3..=128).contains(&self.route.len()),
             "invalid course schema or bounds"
@@ -203,11 +325,21 @@ impl Course {
                     .all(|&p| p < 4),
                 "invalid port"
             );
-            let ports = tile.ports();
-            ensure!(
-                ports == (tile.entry, tile.exit) || ports == (tile.exit, tile.entry),
-                "tile ports do not match rotation"
-            );
+            if tile.kind == Kind::Intersection {
+                ensure!(
+                    self.schema >= 2
+                        && tile.entry != tile.exit
+                        && tile.entry != tile.rotation
+                        && tile.exit != tile.rotation,
+                    "intersection route must use two of its three arms"
+                );
+            } else {
+                let ports = tile.ports();
+                ensure!(
+                    ports == (tile.entry, tile.exit) || ports == (tile.exit, tile.entry),
+                    "tile ports do not match rotation"
+                );
+            }
             ensure!(
                 tile.gap_m.is_finite()
                     && (0.0..=size * 0.5).contains(&tile.gap_m)
@@ -330,6 +462,59 @@ mod tests {
                 let delta = [endpoint[0] - expected[0], endpoint[1] - expected[1]];
                 assert!(delta[0].hypot(delta[1]) < 1e-12);
             }
+        }
+    }
+
+    #[test]
+    fn mirrored_intersection_fixtures_validate_and_reflect_route_selection() {
+        let left = Course::mirrored_fixture(false);
+        let right = Course::mirrored_fixture(true);
+        left.validate().unwrap();
+        right.validate().unwrap();
+        assert_eq!(left.schema, 2);
+        let mut legacy_schema = Course::mirrored_fixture(false);
+        legacy_schema.schema = 1;
+        assert!(legacy_schema.validate().is_err());
+        assert_eq!(left.route[1].kind, Kind::Intersection);
+        assert_eq!(left.route[1].entry, right.route[1].entry);
+        assert_eq!(left.route[1].exit, 1);
+        assert_eq!(right.route[1].exit, 3);
+        assert_eq!(left.route[1].rotation, right.route[1].rotation);
+        assert_eq!(left.route[2].cell[0] + right.route[2].cell[0], 4);
+        assert_eq!(left.route[3].kind, Kind::Corner);
+        assert_eq!(right.route[3].kind, Kind::Corner);
+        assert_eq!(left.route[3].cell[0] + right.route[3].cell[0], 4);
+        assert_eq!(
+            left.route[1]
+                .marker_center(left.rules.tile_m, 0.025)
+                .unwrap()[0]
+                + right.route[1]
+                    .marker_center(right.rules.tile_m, 0.025)
+                    .unwrap()[0],
+            1.5
+        );
+    }
+
+    #[test]
+    fn intersection_geometry_has_three_arms_and_route_ends_at_selected_ports() {
+        for mirrored in [false, true] {
+            let course = Course::mirrored_fixture(mirrored);
+            let intersection = &course.route[1];
+            let segments = intersection.segments(course.rules.tile_m);
+            assert_eq!(segments.len(), 3);
+            assert!(segments.iter().any(|&(a, b)| {
+                a == intersection.center(course.rules.tile_m)
+                    && b == intersection.point(intersection.entry, course.rules.tile_m)
+            }));
+            assert!(
+                intersection.path(0.0, course.rules.tile_m)
+                    == intersection.point(intersection.entry, course.rules.tile_m)
+            );
+            assert!(
+                intersection.path(1.0, course.rules.tile_m)
+                    == intersection.point(intersection.exit, course.rules.tile_m)
+            );
+            assert_eq!(course.route[3].segments(course.rules.tile_m).len(), 16);
         }
     }
 
