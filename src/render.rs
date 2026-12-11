@@ -67,6 +67,140 @@ pub struct Domain {
     shadow: f64,
 }
 
+/// A reproducible set of opt-in camera and photometric changes.
+///
+/// `Default` is neutral and keeps the existing M0 pixels unchanged. Camera
+/// offsets are applied before ray projection, so geometric changes affect RGB
+/// and labels together. Photometric fields affect RGB only.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RenderVariation {
+    pub camera_height_offset_m: f64,
+    pub camera_pitch_offset_deg: f64,
+    pub camera_yaw_offset_deg: f64,
+    pub camera_roll_offset_deg: f64,
+    pub camera_forward_offset_m: f64,
+    pub camera_right_offset_m: f64,
+    /// Scale applied to both focal lengths; 1.0 preserves the supplied camera.
+    pub focal_scale: f64,
+    /// Pixel offsets added to the principal point `[cx, cy]`.
+    pub principal_offset_px: [f64; 2],
+    /// RGB gain and color balance. Neutral values are 1.0.
+    pub exposure_scale: f64,
+    pub color_gain: [f64; 3],
+    /// Linear illumination slope across normalized image coordinates.
+    pub illumination_gradient: [f64; 2],
+    /// Additional soft shadow, defined in normalized image coordinates.
+    pub shadow_strength: f64,
+    pub shadow_angle_deg: f64,
+    pub shadow_position: f64,
+    pub shadow_softness: f64,
+    pub vignette_strength: f64,
+    /// Uniform per-channel sensor noise half-range in RGB levels.
+    pub sensor_noise_sigma: f64,
+}
+
+impl Default for RenderVariation {
+    fn default() -> Self {
+        Self {
+            camera_height_offset_m: 0.0,
+            camera_pitch_offset_deg: 0.0,
+            camera_yaw_offset_deg: 0.0,
+            camera_roll_offset_deg: 0.0,
+            camera_forward_offset_m: 0.0,
+            camera_right_offset_m: 0.0,
+            focal_scale: 1.0,
+            principal_offset_px: [0.0; 2],
+            exposure_scale: 1.0,
+            color_gain: [1.0; 3],
+            illumination_gradient: [0.0; 2],
+            shadow_strength: 0.0,
+            shadow_angle_deg: 0.0,
+            shadow_position: 0.0,
+            shadow_softness: 0.0,
+            vignette_strength: 0.0,
+            sensor_noise_sigma: 0.0,
+        }
+    }
+}
+
+impl RenderVariation {
+    /// Sample a moderate, repeatable variation profile from a seed.
+    pub fn sample(seed: u64) -> Self {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0xc36d_2941_5e77_50b9);
+        Self {
+            camera_height_offset_m: rng.random_range(-0.012..0.012),
+            camera_pitch_offset_deg: rng.random_range(-3.0..3.0),
+            camera_yaw_offset_deg: rng.random_range(-2.0..2.0),
+            camera_roll_offset_deg: rng.random_range(-2.0..2.0),
+            camera_forward_offset_m: rng.random_range(-0.015..0.015),
+            camera_right_offset_m: rng.random_range(-0.012..0.012),
+            focal_scale: rng.random_range(0.97..1.03),
+            principal_offset_px: std::array::from_fn(|_| rng.random_range(-2.0..2.0)),
+            exposure_scale: rng.random_range(0.82..1.18),
+            color_gain: std::array::from_fn(|_| rng.random_range(0.92..1.08)),
+            illumination_gradient: std::array::from_fn(|_| rng.random_range(-0.35..0.35)),
+            shadow_strength: rng.random_range(0.0..0.42),
+            shadow_angle_deg: rng.random_range(0.0..360.0),
+            shadow_position: rng.random_range(-0.25..0.25),
+            shadow_softness: rng.random_range(0.06..0.2),
+            vignette_strength: rng.random_range(0.0..0.24),
+            sensor_noise_sigma: rng.random_range(0.0..4.0),
+        }
+    }
+
+    fn validate(self) -> Result<()> {
+        let values = [
+            self.camera_height_offset_m,
+            self.camera_pitch_offset_deg,
+            self.camera_yaw_offset_deg,
+            self.camera_roll_offset_deg,
+            self.camera_forward_offset_m,
+            self.camera_right_offset_m,
+            self.focal_scale,
+            self.principal_offset_px[0],
+            self.principal_offset_px[1],
+            self.exposure_scale,
+            self.color_gain[0],
+            self.color_gain[1],
+            self.color_gain[2],
+            self.illumination_gradient[0],
+            self.illumination_gradient[1],
+            self.shadow_strength,
+            self.shadow_angle_deg,
+            self.shadow_position,
+            self.shadow_softness,
+            self.vignette_strength,
+            self.sensor_noise_sigma,
+        ];
+        ensure!(
+            values.iter().all(|value| value.is_finite()),
+            "non-finite render variation"
+        );
+        ensure!(
+            self.focal_scale > 0.0
+                && self.exposure_scale >= 0.0
+                && self.color_gain.iter().all(|gain| *gain >= 0.0)
+                && (0.0..=1.0).contains(&self.shadow_strength)
+                && (-1.0..=1.0).contains(&self.shadow_position)
+                && (0.0..=1.0).contains(&self.shadow_softness)
+                && (0.0..=1.0).contains(&self.vignette_strength)
+                && self.sensor_noise_sigma >= 0.0,
+            "render variation values out of range"
+        );
+        Ok(())
+    }
+
+    fn has_photometric_effects(self) -> bool {
+        let neutral = Self::default();
+        self.exposure_scale != neutral.exposure_scale
+            || self.color_gain != neutral.color_gain
+            || self.illumination_gradient != neutral.illumination_gradient
+            || self.shadow_strength != neutral.shadow_strength
+            || self.vignette_strength != neutral.vignette_strength
+            || self.sensor_noise_sigma != neutral.sensor_noise_sigma
+    }
+}
+
 pub struct Scene<'a> {
     course: &'a Course,
     cells: HashMap<[i32; 2], Vec<(Point, Point)>>,
@@ -203,6 +337,88 @@ impl<'a> Scene<'a> {
         });
         (rgb, mask)
     }
+
+    /// Render with explicit deterministic camera and photometric variation.
+    ///
+    /// Camera changes are applied before the existing shared RGB/mask
+    /// projection. Lighting, gain, vignette and noise are then applied to RGB
+    /// only, so mask values remain exact class IDs 0 and 1.
+    pub fn render_with_variation(
+        &self,
+        camera: Camera,
+        pose: Pose,
+        domain: Domain,
+        variation: RenderVariation,
+        seed: u64,
+    ) -> Result<(RgbImage, GrayImage)> {
+        variation.validate()?;
+        let mut varied_camera = camera;
+        varied_camera.height_m += variation.camera_height_offset_m;
+        varied_camera.pitch_deg += variation.camera_pitch_offset_deg;
+        varied_camera.yaw_deg += variation.camera_yaw_offset_deg;
+        varied_camera.roll_deg += variation.camera_roll_offset_deg;
+        varied_camera.forward_m += variation.camera_forward_offset_m;
+        varied_camera.right_m += variation.camera_right_offset_m;
+        varied_camera.fx *= variation.focal_scale;
+        varied_camera.fy *= variation.focal_scale;
+        varied_camera.cx += variation.principal_offset_px[0];
+        varied_camera.cy += variation.principal_offset_px[1];
+        varied_camera.validate()?;
+
+        // Keep the M0 rendering path byte-for-byte identical for neutral
+        // variation, including its existing random-number sequence.
+        let (mut rgb, mask) = self.render(varied_camera, pose, domain, seed);
+        if variation.has_photometric_effects() {
+            apply_photometric_variation(&mut rgb, variation, seed);
+        }
+        Ok((rgb, mask))
+    }
+}
+
+fn apply_photometric_variation(rgb: &mut RgbImage, variation: RenderVariation, seed: u64) {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0xb4e3_8291_0df6_a265);
+    let (angle_sin, angle_cos) = variation.shadow_angle_deg.to_radians().sin_cos();
+    let width = f64::from(rgb.width());
+    let height = f64::from(rgb.height());
+    for y in 0..rgb.height() {
+        let ny = (f64::from(y) + 0.5) / height - 0.5;
+        for x in 0..rgb.width() {
+            let nx = (f64::from(x) + 0.5) / width - 0.5;
+            let gradient = (1.0
+                + variation.illumination_gradient[0] * nx
+                + variation.illumination_gradient[1] * ny)
+                .max(0.0);
+            let shadow_coordinate = nx * angle_cos + ny * angle_sin;
+            let shadow_coverage = if variation.shadow_softness == 0.0 {
+                if shadow_coordinate >= variation.shadow_position {
+                    1.0
+                } else {
+                    0.0
+                }
+            } else {
+                let edge = ((shadow_coordinate - variation.shadow_position
+                    + variation.shadow_softness)
+                    / (2.0 * variation.shadow_softness))
+                    .clamp(0.0, 1.0);
+                edge * edge * (3.0 - 2.0 * edge)
+            };
+            let shadow = 1.0 - variation.shadow_strength * shadow_coverage;
+            let vignette = 1.0 - 2.0 * variation.vignette_strength * (nx * nx + ny * ny);
+            let gain = variation.exposure_scale * gradient * shadow * vignette;
+            let pixel = rgb.get_pixel_mut(x, y);
+            for channel in 0..3 {
+                let noise = if variation.sensor_noise_sigma == 0.0 {
+                    0.0
+                } else {
+                    rng.random_range(-variation.sensor_noise_sigma..=variation.sensor_noise_sigma)
+                };
+                pixel[channel] = (f64::from(pixel[channel]) * gain * variation.color_gain[channel]
+                    + noise)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
 }
 
 pub fn overlay(rgb: &RgbImage, mask: &GrayImage) -> RgbImage {
@@ -220,6 +436,13 @@ pub fn overlay(rgb: &RgbImage, mask: &GrayImage) -> RgbImage {
 mod tests {
     use super::*;
     use crate::track::Rules;
+
+    fn fnv1a(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    }
+
     #[test]
     fn projection_shares_rgb_and_mask_coordinates() {
         let rules: Rules =
@@ -242,5 +465,113 @@ mod tests {
         for (pixel, label) in rgb.pixels().zip(mask.pixels()) {
             assert_eq!(pixel[0] == 0, label[0] == 1);
         }
+    }
+
+    #[test]
+    fn neutral_variation_preserves_the_m0_render() {
+        let rules: Rules =
+            serde_json::from_str(include_str!("../configs/rules/rcj-2027.json")).unwrap();
+        let course = Course::generate(42, 12, 8, rules).unwrap();
+        let camera: Camera =
+            serde_json::from_str(include_str!("../configs/cameras/default.json")).unwrap();
+        let scene = Scene::new(&course);
+        let (pose, domain) = scene.sample(42);
+        let (rgb, mask) = scene.render(camera, pose, domain, 42);
+        let (neutral_rgb, neutral_mask) = scene
+            .render_with_variation(camera, pose, domain, RenderVariation::default(), 42)
+            .unwrap();
+        assert_eq!(neutral_rgb, rgb);
+        assert_eq!(neutral_mask, mask);
+        assert_eq!(fnv1a(rgb.as_raw()), 0x6049_f6fa_5aa0_a581);
+        assert_eq!(fnv1a(mask.as_raw()), 0x19cc_5ea4_9934_94f9);
+    }
+
+    #[test]
+    fn sampled_camera_variation_is_repeatable_and_keeps_binary_labels() {
+        let rules: Rules =
+            serde_json::from_str(include_str!("../configs/rules/rcj-2027.json")).unwrap();
+        let course = Course::generate(42, 12, 8, rules).unwrap();
+        let camera: Camera =
+            serde_json::from_str(include_str!("../configs/cameras/default.json")).unwrap();
+        let scene = Scene::new(&course);
+        let (pose, domain) = scene.sample(42);
+        let variation = RenderVariation::sample(1234);
+        assert_eq!(variation, RenderVariation::sample(1234));
+        assert_ne!(variation, RenderVariation::sample(1235));
+
+        let (rgb, mask) = scene
+            .render_with_variation(camera, pose, domain, variation, 5678)
+            .unwrap();
+        let (again_rgb, again_mask) = scene
+            .render_with_variation(camera, pose, domain, variation, 5678)
+            .unwrap();
+        assert_eq!(rgb, again_rgb);
+        assert_eq!(mask, again_mask);
+        assert!(mask.pixels().all(|pixel| pixel[0] <= 1));
+        assert!(mask.pixels().any(|pixel| pixel[0] == 1));
+    }
+
+    #[test]
+    fn camera_variation_uses_one_projection_for_rgb_and_mask() {
+        let rules: Rules =
+            serde_json::from_str(include_str!("../configs/rules/rcj-2027.json")).unwrap();
+        let course = Course::generate(42, 12, 8, rules).unwrap();
+        let camera: Camera =
+            serde_json::from_str(include_str!("../configs/cameras/default.json")).unwrap();
+        let scene = Scene::new(&course);
+        let (pose, domain) = scene.sample(42);
+        let variation = RenderVariation {
+            camera_pitch_offset_deg: 1.5,
+            camera_yaw_offset_deg: -1.0,
+            camera_roll_offset_deg: 0.5,
+            camera_right_offset_m: 0.004,
+            focal_scale: 1.01,
+            principal_offset_px: [0.5, -0.5],
+            ..RenderVariation::default()
+        };
+        let mut projected_camera = camera;
+        projected_camera.pitch_deg += variation.camera_pitch_offset_deg;
+        projected_camera.yaw_deg += variation.camera_yaw_offset_deg;
+        projected_camera.roll_deg += variation.camera_roll_offset_deg;
+        projected_camera.right_m += variation.camera_right_offset_m;
+        projected_camera.fx *= variation.focal_scale;
+        projected_camera.fy *= variation.focal_scale;
+        projected_camera.cx += variation.principal_offset_px[0];
+        projected_camera.cy += variation.principal_offset_px[1];
+        let expected = scene.render(projected_camera, pose, domain, 99);
+        let actual = scene
+            .render_with_variation(camera, pose, domain, variation, 99)
+            .unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn photometric_variation_changes_rgb_without_moving_labels() {
+        let rules: Rules =
+            serde_json::from_str(include_str!("../configs/rules/rcj-2027.json")).unwrap();
+        let course = Course::generate(42, 12, 8, rules).unwrap();
+        let camera: Camera =
+            serde_json::from_str(include_str!("../configs/cameras/default.json")).unwrap();
+        let scene = Scene::new(&course);
+        let (pose, domain) = scene.sample(42);
+        let (base_rgb, base_mask) = scene.render(camera, pose, domain, 77);
+        let variation = RenderVariation {
+            exposure_scale: 0.92,
+            color_gain: [1.05, 0.96, 1.08],
+            illumination_gradient: [0.2, -0.15],
+            shadow_strength: 0.32,
+            shadow_angle_deg: 35.0,
+            shadow_position: 0.05,
+            shadow_softness: 0.14,
+            vignette_strength: 0.16,
+            sensor_noise_sigma: 1.5,
+            ..RenderVariation::default()
+        };
+        let (varied_rgb, varied_mask) = scene
+            .render_with_variation(camera, pose, domain, variation, 77)
+            .unwrap();
+        assert_ne!(varied_rgb, base_rgb);
+        assert_eq!(varied_mask, base_mask);
+        assert!(varied_mask.pixels().all(|pixel| pixel[0] <= 1));
     }
 }
