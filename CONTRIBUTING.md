@@ -1,5 +1,14 @@
 # Contributing
 
-Follow the README setup and use English for code and developer documentation. Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` and, from training, `../.venv/bin/python -m unittest discover -s tests`. Run a small export and CPU train/evaluate cycle for changes that cross the Rust and Python boundary.
+Follow the README setup and use English for code and documentation. Run
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`
+and `cargo test --locked --all-targets`. For changes to an integration
+interface, also run the small public client or dataset example in the
+[contracts](docs/contracts/README.md). Changes to the deprecated training
+package should use the checks in the [migration manifest](docs/training-migration.md).
 
-Discuss changes with the team through its private review workflow while development is unpublished. Include a seed, command and expected behavior for bugs. Keep private robot data and generated bulk artifacts out of patches. Submit original or authorized contributions under AGPL-3.0-only and identify any third-party material and its terms.
+Discuss contribution and publication through the team's review workflow.
+Include a seed, command and expected behavior for bugs. Keep private robot
+data, weights and generated bulk artifacts out of patches. Submit original
+or authorized contributions under AGPL-3.0-only and identify any third-party
+material and its terms.
