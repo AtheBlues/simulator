@@ -23,6 +23,35 @@ pub struct Camera {
     right_m: f64,
 }
 impl Camera {
+    /// Project continuous image coordinates to floor coordinates in metres.
+    pub fn ground_projection(self, pose: Pose) -> impl Fn(f64, f64) -> Option<Point> {
+        let (rs, rc) = self.roll_deg.to_radians().sin_cos();
+        let (ps, pc) = self.pitch_deg.to_radians().sin_cos();
+        let (hs, hc) = pose.heading_rad.sin_cos();
+        let (ys, yc) = (pose.heading_rad + self.yaw_deg.to_radians()).sin_cos();
+        let origin = [
+            pose.xy_m[0] + self.forward_m * hc - self.right_m * hs,
+            pose.xy_m[1] + self.forward_m * hs + self.right_m * hc,
+        ];
+        move |x, y| {
+            let u = (x - self.cx) / self.fx;
+            let v = (y - self.cy) / self.fy;
+            let right = rc * u - rs * v;
+            let down = rs * u + rc * v;
+            let z = ps + pc * down;
+            if z > 0.00001 {
+                let t = self.height_m / z;
+                let forward = pc - ps * down;
+                Some([
+                    origin[0] + t * (yc * forward - ys * right),
+                    origin[1] + t * (ys * forward + yc * right),
+                ])
+            } else {
+                None
+            }
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             (8..=4096).contains(&self.width) && (8..=4096).contains(&self.height),
@@ -285,36 +314,19 @@ impl<'a> Scene<'a> {
     ) -> (RgbImage, GrayImage) {
         let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0x54bef3bf);
         let mut mask = GrayImage::new(camera.width, camera.height);
-        let (rs, rc) = camera.roll_deg.to_radians().sin_cos();
-        let (ps, pc) = camera.pitch_deg.to_radians().sin_cos();
-        let (hs, hc) = pose.heading_rad.sin_cos();
-        let (ys, yc) = (pose.heading_rad + camera.yaw_deg.to_radians()).sin_cos();
-        let origin = [
-            pose.xy_m[0] + camera.forward_m * hc - camera.right_m * hs,
-            pose.xy_m[1] + camera.forward_m * hs + camera.right_m * hc,
-        ];
+        let project = camera.ground_projection(pose);
         let rgb = RgbImage::from_fn(camera.width, camera.height, |x, y| {
-            let u = (f64::from(x) + 0.5 - camera.cx) / camera.fx;
-            let v = (f64::from(y) + 0.5 - camera.cy) / camera.fy;
-            let right = rc * u - rs * v;
-            let down = rs * u + rc * v;
-            let z = ps + pc * down;
-            let forward = pc - ps * down;
-            let (tile, line, texture) = if z > 0.00001 {
-                let t = camera.height_m / z;
-                let p = [
-                    origin[0] + t * (yc * forward - ys * right),
-                    origin[1] + t * (ys * forward + yc * right),
-                ];
-                let (tile, line) = self.surface(p);
-                (
-                    tile,
-                    line,
-                    (p[0] * 221.0).sin() * (p[1] * 157.0).cos() * 4.0,
-                )
-            } else {
-                (false, false, 0.0)
-            };
+            let (tile, line, texture) =
+                if let Some(p) = project(f64::from(x) + 0.5, f64::from(y) + 0.5) {
+                    let (tile, line) = self.surface(p);
+                    (
+                        tile,
+                        line,
+                        (p[0] * 221.0).sin() * (p[1] * 157.0).cos() * 4.0,
+                    )
+                } else {
+                    (false, false, 0.0)
+                };
             mask.put_pixel(x, y, Luma([u8::from(line)]));
             let base = if line {
                 domain.ink

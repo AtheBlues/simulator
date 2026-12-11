@@ -2,6 +2,8 @@
 
 `dataset.json` records the integer schema version, generator package version, optional compile-time `ATHEBLUES_GENERATOR_COMMIT`, effective options, camera, rule profile and counts by split. The two class names are ordered by IDs 0 and 1. The default image size is 320 by 240.
 
+The optional `options.render_profile` selects the rendering algorithm. Missing and `baseline` both select M0. `varied-v1` derives repeatable camera and appearance perturbations from the recorded frame seed and generator revision. The camera, pose and domain in v1 remain the inputs before these perturbations. Geometry is shared by the RGB image and visible-line mask. Photometric effects are applied to RGB.
+
 Each `samples.jsonl` line contains:
 
 | Field | Type and meaning |

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Headless flat-floor navigation. World +y points down in the overview, so
 //! positive heading and angular velocity turn toward image right.
+#[path = "navigation_pipe.rs"]
+mod pipe;
 #[path = "navigation_run.rs"]
 mod runner;
 
@@ -16,20 +18,9 @@ const DT: f64 = STEP_MS as f64 / 1000.0;
 const MAX_SPEED: f64 = 0.19;
 const MAX_TURN: f64 = 2.4;
 const MAX_WHEEL_SPEED: f64 = 0.30;
-const WIDTH: u32 = 96;
-const HEIGHT: u32 = 72;
-const FOCAL: f64 = 72.0;
-const CAMERA_HEIGHT: f64 = 0.17;
-const PITCH_DEG: f64 = 55.0;
-const CAMERA_FORWARD: f64 = 0.02;
-
+#[cfg(test)]
 fn camera() -> Result<Camera> {
-    Ok(serde_json::from_value(serde_json::json!({
-        "width": WIDTH, "height": HEIGHT, "fx": FOCAL, "fy": FOCAL,
-        "cx": f64::from(WIDTH) / 2.0, "cy": f64::from(HEIGHT) / 2.0,
-        "height_m": CAMERA_HEIGHT, "pitch_deg": PITCH_DEG, "forward_m": CAMERA_FORWARD,
-        "yaw_deg": 0.0, "roll_deg": 0.0, "right_m": 0.0
-    }))?)
+    Ok(crate::robot::RobotProfile::load(None)?.camera)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -44,15 +35,16 @@ trait Perception {
     fn observe(&mut self, rgb: &RgbImage) -> Result<Option<Observation>>;
 }
 
-struct Classical;
+struct Classical(Camera);
 
 impl Perception for Classical {
     fn observe(&mut self, rgb: &RgbImage) -> Result<Option<Observation>> {
-        if rgb.dimensions() != (WIDTH, HEIGHT) {
+        if rgb.dimensions() != (self.0.width, self.0.height) {
             return Ok(None);
         }
 
         Ok(extract_line(
+            self.0,
             |x, y| {
                 let [r, g, b] = rgb.get_pixel(x, y).0.map(u16::from);
                 (r + 2 * g + b) / 4
@@ -63,60 +55,94 @@ impl Perception for Classical {
     }
 }
 
+struct MaskPerception {
+    camera: Camera,
+    process: pipe::MaskProcess,
+}
+
+impl Perception for MaskPerception {
+    fn observe(&mut self, rgb: &RgbImage) -> Result<Option<Observation>> {
+        let mask = self.process.mask(rgb)?;
+        Ok(extract_line(
+            self.camera,
+            |x, y| {
+                if mask.get_pixel(x, y).0[0] == 1 {
+                    0
+                } else {
+                    255
+                }
+            },
+            76,
+            19,
+        ))
+    }
+}
+
 /// Follow a narrow dark run from nearby rows to the lookahead. Ground distances
 /// use the nominal pinhole model, so image perspective does not distort steering.
 fn extract_line(
+    camera: Camera,
     pixel: impl Fn(u32, u32) -> u16,
     threshold: u16,
     contrast: u16,
 ) -> Option<Observation> {
-    let (sin, cos) = PITCH_DEG.to_radians().sin_cos();
+    let projection = camera.ground_projection(Pose {
+        xy_m: [0.0; 2],
+        heading_rad: 0.0,
+    });
+    let (width, height) = (camera.width, camera.height);
     let mut support = 0_u32;
     let mut target: Option<Observation> = None;
-    for y in (0..HEIGHT).rev().step_by(2) {
-        let v = (f64::from(y) + 0.5 - f64::from(HEIGHT) / 2.0) / FOCAL;
-        let scale = CAMERA_HEIGHT / (sin + cos * v);
-        let forward = CAMERA_FORWARD + scale * (cos - sin * v);
-        if forward > 0.185 {
-            break;
-        }
-        let metres_per_pixel = scale / FOCAL;
+    for y in (0..height).rev().step_by((height / 36).max(1) as usize) {
+        let row = f64::from(y) + 0.5;
+        let pixel_stride = (width / 32).max(1);
         let mut best: Option<(f64, f64)> = None;
         let mut x = 0;
-        while x < WIDTH {
+        let mut forward_at_best = 0.0;
+        while x < width {
             if pixel(x, y) > threshold {
                 x += 1;
                 continue;
             }
             let start = x;
-            while x < WIDTH && pixel(x, y) <= threshold {
+            while x < width && pixel(x, y) <= threshold {
                 x += 1;
             }
-            let width_m = f64::from(x - start) * metres_per_pixel;
-            if start == 0 || x == WIDTH || !(0.004..=0.052).contains(&width_m) {
+            if start == 0 || x == width {
                 continue;
             }
-            let luminance = (start..x).map(|p| pixel(p, y)).sum::<u16>() / (x - start) as u16;
-            let left = pixel(start.saturating_sub(3), y);
-            let right = pixel((x + 2).min(WIDTH - 1), y);
-            if left.min(right) < luminance + contrast {
+            let (Some(a), Some(b), Some([forward, offset])) = (
+                projection(f64::from(start), row),
+                projection(f64::from(x), row),
+                projection(f64::from(start + x) / 2.0, row),
+            ) else {
+                continue;
+            };
+            let width_m = (a[0] - b[0]).hypot(a[1] - b[1]);
+            if !(0.004..=0.052).contains(&width_m) || !(0.0..=0.185).contains(&forward) {
                 continue;
             }
-            let offset = (f64::from(start + x) / 2.0 - f64::from(WIDTH) / 2.0) * metres_per_pixel;
+            let luminance = (start..x).map(|p| u32::from(pixel(p, y))).sum::<u32>() / (x - start);
+            let left = pixel(start.saturating_sub(pixel_stride), y);
+            let right = pixel((x + pixel_stride - 1).min(width - 1), y);
+            if u32::from(left.min(right)) < luminance + u32::from(contrast) {
+                continue;
+            }
             let error = (offset - target.map_or(0.0, |p| p.right_m)).abs();
             let allowed = target.map_or(0.085, |p| 0.013 + 1.5 * (forward - p.forward_m));
             if error <= allowed && best.is_none_or(|(score, _)| error < score) {
                 best = Some((error, offset));
+                forward_at_best = forward;
             }
         }
         if let Some((_, right_m)) = best {
             support += 1;
             target = Some(Observation {
-                forward_m: forward,
+                forward_m: forward_at_best,
                 right_m,
                 confidence: (f64::from(support) / 8.0).min(1.0),
             });
-            if forward >= 0.135 && support >= 3 {
+            if forward_at_best >= 0.135 && support >= 3 {
                 break;
             }
         }
@@ -249,7 +275,8 @@ mod tests {
     use image::Rgb;
 
     fn line(x: u32) -> RgbImage {
-        RgbImage::from_fn(WIDTH, HEIGHT, |u, _| {
+        let camera = camera().unwrap();
+        RgbImage::from_fn(camera.width, camera.height, |u, _| {
             Rgb([if u.abs_diff(x) <= 3 { 20 } else { 230 }; 3])
         })
     }
@@ -258,8 +285,9 @@ mod tests {
     fn mirrored_rgb_lines_produce_opposite_steering() {
         let rgb = line(58);
         let mirror = image::imageops::flip_horizontal(&rgb);
-        let right = Classical.observe(&rgb).unwrap().unwrap();
-        let left = Classical.observe(&mirror).unwrap().unwrap();
+        let mut backend = Classical(camera().unwrap());
+        let right = backend.observe(&rgb).unwrap().unwrap();
+        let left = backend.observe(&mirror).unwrap().unwrap();
         let a = Controller::new(0.14).step(0, Some((0, right)));
         let b = Controller::new(0.14).step(0, Some((0, left)));
         assert!(a.angular_radps > 0.0);
@@ -269,19 +297,25 @@ mod tests {
 
     #[test]
     fn empty_dark_uniform_and_wrong_size_frames_have_no_line() {
+        let camera = camera().unwrap();
+        let mut backend = Classical(camera);
+        let (width, height) = (camera.width, camera.height);
         for rgb in [
             RgbImage::new(0, 0),
-            RgbImage::new(WIDTH, HEIGHT),
-            RgbImage::from_pixel(WIDTH, HEIGHT, Rgb([255; 3])),
-            RgbImage::new(WIDTH - 1, HEIGHT),
+            RgbImage::new(width, height),
+            RgbImage::from_pixel(width, height, Rgb([255; 3])),
+            RgbImage::new(width - 1, height),
         ] {
-            assert!(Classical.observe(&rgb).unwrap().is_none());
+            assert!(backend.observe(&rgb).unwrap().is_none());
         }
     }
 
     #[test]
     fn stale_future_and_missing_frames_lead_to_latched_stop() {
-        let observation = Classical.observe(&line(58)).unwrap().unwrap();
+        let observation = Classical(camera().unwrap())
+            .observe(&line(58))
+            .unwrap()
+            .unwrap();
         let mut controller = Controller::new(0.14);
         assert_eq!(controller.step(0, None), Command::default());
         assert_eq!(

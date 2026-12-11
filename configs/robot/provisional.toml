@@ -1,0 +1,32 @@
+# Simulator assumptions. Verify all numeric values on the assembled chassis.
+[camera]
+width = 96
+height = 72
+fx = 72.0
+fy = 72.0
+cx = 48.0
+cy = 36.0
+height_m = 0.17
+pitch_deg = 55.0
+yaw_deg = 0.0
+roll_deg = 0.0
+forward_m = 0.02
+right_m = 0.0
+
+[drive]
+track_m = 0.14
+wheelbase_m = 0.15
+wheel_diameter_m = 0.065
+
+[hardware]
+camera_model = "HuskyCam"
+camera_interface = "unverified"
+raw_frames = "unverified"
+capture_width = 320
+capture_height = 240
+capture_fps = 20.0
+motor = "unverified"
+driver = "unverified"
+compute = "Raspberry Pi 4 (2 GB RAM)"
+future_compute = "Raspberry Pi 5"
+accelerator = "planned, model undecided"

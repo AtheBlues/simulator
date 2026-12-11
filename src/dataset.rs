@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
-    render::{Camera, Domain, Pose, Scene, overlay},
+    render::{Camera, Domain, Pose, RenderVariation, Scene, overlay},
     track::{Course, Rules},
 };
 use anyhow::{Context, Result, ensure};
-use image::ColorType;
+use image::{ColorType, GrayImage, RgbImage};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -17,6 +17,41 @@ use std::{
 
 const SPLITS: [&str; 3] = ["train", "val", "test"];
 const CLASSES: [&str; 2] = ["background", "visible_black_line"];
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum RenderProfile {
+    #[default]
+    Baseline,
+    VariedV1,
+}
+
+impl RenderProfile {
+    pub fn is_baseline(&self) -> bool {
+        matches!(self, Self::Baseline)
+    }
+
+    pub fn render(
+        self,
+        scene: &Scene<'_>,
+        camera: Camera,
+        pose: Pose,
+        domain: Domain,
+        seed: u64,
+        variation_seed: u64,
+    ) -> Result<(RgbImage, GrayImage)> {
+        match self {
+            Self::Baseline => Ok(scene.render(camera, pose, domain, seed)),
+            Self::VariedV1 => scene.render_with_variation(
+                camera,
+                pose,
+                domain,
+                RenderVariation::sample(variation_seed),
+                seed,
+            ),
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 struct Dataset {
@@ -40,6 +75,8 @@ pub struct Options {
     pub workers: usize,
     pub val_courses: usize,
     pub test_courses: usize,
+    #[serde(default, skip_serializing_if = "RenderProfile::is_baseline")]
+    pub render_profile: RenderProfile,
 }
 impl Options {
     fn validate(self) -> Result<()> {
@@ -153,7 +190,10 @@ pub fn export(out: &Path, options: Options, rules: Rules, camera: Camera) -> Res
                             .wrapping_mul(0x9e3779b97f4a7c15)
                             .wrapping_add(j as u64);
                         let (pose, domain) = scene.sample(seed);
-                        let (rgb, mask) = scene.render(camera, pose, domain, seed);
+                        let (rgb, mask) = options
+                            .render_profile
+                            .render(&scene, camera, pose, domain, seed, seed)
+                            .with_context(|| format!("rendering frame {cid}/{j}"))?;
                         let id = sample_id(i, j);
                         let image = format!("images/{id}.png");
                         let labels = format!("masks/{id}.png");
@@ -364,6 +404,7 @@ mod tests {
             workers: 2,
             val_courses: 1,
             test_courses: 1,
+            render_profile: RenderProfile::Baseline,
         };
         export(&root, options, rules, camera)?;
         validate(&root)?;

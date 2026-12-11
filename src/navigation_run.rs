@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::{
+    dataset::RenderProfile,
     render::Scene,
+    robot::{RobotProfile, valid_track},
     track::{Course, Kind, Point, Rules, Tile},
 };
 use anyhow::{Context, ensure};
@@ -9,6 +11,7 @@ use clap::Args;
 use image::Rgb;
 use std::{
     collections::HashSet,
+    ffi::OsString,
     fs::{self, File},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
@@ -26,8 +29,16 @@ pub struct SimulateArgs {
     #[arg(long)]
     seed: Option<u64>,
     /// Effective differential-drive track width in metres.
-    #[arg(long, default_value_t = 0.14, value_parser = parse_track)]
-    track_m: f64,
+    #[arg(long, value_parser = parse_track)]
+    track_m: Option<f64>,
+    /// Camera and effective track width from a TOML robot profile.
+    #[arg(long)]
+    robot: Option<PathBuf>,
+    /// Render variation sampled once per episode.
+    #[arg(long, value_enum, default_value = "baseline")]
+    render_profile: RenderProfile,
+    #[command(flatten)]
+    mask: MaskArgs,
 }
 
 #[derive(Args)]
@@ -39,16 +50,48 @@ pub struct ReplayArgs {
     #[arg(long)]
     out: PathBuf,
     /// Effective track width used when recording the frames.
-    #[arg(long, default_value_t = 0.14, value_parser = parse_track)]
-    track_m: f64,
+    #[arg(long, value_parser = parse_track)]
+    track_m: Option<f64>,
+    /// TOML robot profile used when recording the frames.
+    #[arg(long)]
+    robot: Option<PathBuf>,
+    #[command(flatten)]
+    mask: MaskArgs,
+}
+
+#[derive(Args, Default)]
+struct MaskArgs {
+    /// Local executable that reads RGB frames and returns masks.
+    #[arg(long)]
+    mask_program: Option<PathBuf>,
+    /// Argument for the mask program, for example --mask-arg=-m.
+    #[arg(long, requires = "mask_program", allow_hyphen_values = true)]
+    mask_arg: Vec<OsString>,
+}
+
+impl MaskArgs {
+    fn backend(&self, camera: Camera) -> Result<Box<dyn Perception>> {
+        match &self.mask_program {
+            Some(program) => Ok(Box::new(MaskPerception {
+                camera,
+                process: pipe::MaskProcess::spawn(program, &self.mask_arg)?,
+            })),
+            None => Ok(Box::new(Classical(camera))),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        if self.mask_program.is_some() {
+            "external-mask"
+        } else {
+            "classical"
+        }
+    }
 }
 
 fn parse_track(input: &str) -> Result<f64> {
     let width: f64 = input.parse()?;
-    ensure!(
-        (0.05..=0.5).contains(&width),
-        "track width must be 0.05–0.5 m"
-    );
+    ensure!(valid_track(width), "track width must be 0.05–0.5 m");
     Ok(width)
 }
 
@@ -116,7 +159,7 @@ struct CaseReport {
     right_turns: usize,
     gaps: usize,
     junctions: usize,
-    classical: Run,
+    pixel: Run,
     oracle_diagnostic: Run,
 }
 
@@ -126,7 +169,9 @@ struct Report {
     tick_ms: u64,
     track_m: f64,
     camera: Camera,
-    classical_completed: usize,
+    perception_backend: &'static str,
+    render_profile: RenderProfile,
+    pixel_completed: usize,
     oracle_completed: usize,
     cases: Vec<CaseReport>,
 }
@@ -228,7 +273,7 @@ fn norm(p: Point) -> f64 {
     p[0].hypot(p[1])
 }
 
-fn append(writer: &mut BufWriter<File>, value: &impl Serialize) -> Result<()> {
+fn append(writer: &mut impl Write, value: &impl Serialize) -> Result<()> {
     serde_json::to_writer(&mut *writer, value)?;
     writer.write_all(b"\n")?;
     Ok(())
@@ -249,12 +294,12 @@ fn run(
     course: &Course,
     case_dir: &Path,
     args: &SimulateArgs,
-    camera: Camera,
+    robot: &RobotProfile,
     mut perception: Option<&mut dyn Perception>,
 ) -> Result<Run> {
     let scene = Scene::new(course);
     let mut route = Route::new(course);
-    let mut controller = Controller::new(args.track_m);
+    let mut controller = Controller::new(args.track_m.unwrap_or(robot.drive.track_m));
     let size = course.rules.tile_m;
     let first = &course.route[0];
     let position = first.path(0.15, size);
@@ -269,7 +314,7 @@ fn run(
     };
     let (_, domain) = scene.sample(course.seed ^ 0x021a_37dd);
     let prefix = if perception.is_some() {
-        "classical"
+        args.mask.name()
     } else {
         "oracle"
     };
@@ -302,7 +347,14 @@ fn run(
         let error = route.measure(pose.xy_m);
         let finished = route.finished(error);
         let observation = if let Some(backend) = &mut perception {
-            let (rgb, _) = scene.render(camera, pose, domain, course.seed.wrapping_add(tick));
+            let (rgb, _) = args.render_profile.render(
+                &scene,
+                robot.camera,
+                pose,
+                domain,
+                course.seed.wrapping_add(tick),
+                course.seed,
+            )?;
             if frames {
                 rgb.save(frame_dir.join(frame_name(tick)))?;
             }
@@ -357,7 +409,7 @@ fn run(
     Ok(metrics)
 }
 
-const HOLDOUT_SEEDS: [u64; 6] = [11001, 11002, 11003, 11004, 11005, 11006];
+const HOLDOUT_SEEDS: [u64; 6] = [11001, 11002, 11003, 11004, 11006, 11007];
 
 fn fixture(name: &str, ports: &[usize], rules: Rules) -> (String, Course) {
     let mut cell = [2, 2];
@@ -403,8 +455,7 @@ fn fixture(name: &str, ports: &[usize], rules: Rules) -> (String, Course) {
 
 pub fn simulate(args: SimulateArgs) -> Result<()> {
     let rules: Rules = serde_json::from_str(include_str!("../configs/rules/rcj-2027.json"))?;
-    let camera = camera()?;
-    camera.validate()?;
+    let robot = RobotProfile::load(args.robot.as_deref())?;
     let seeds = args.seed.as_slice();
     let mut courses = if seeds.is_empty() {
         vec![
@@ -432,20 +483,23 @@ pub fn simulate(args: SimulateArgs) -> Result<()> {
     let mut report = Report {
         schema: 1,
         tick_ms: STEP_MS,
-        track_m: args.track_m,
-        camera,
-        classical_completed: 0,
+        track_m: args.track_m.unwrap_or(robot.drive.track_m),
+        camera: robot.camera,
+        perception_backend: args.mask.name(),
+        render_profile: args.render_profile,
+        pixel_completed: 0,
         oracle_completed: 0,
         cases: Vec::new(),
     };
+    let mut backend = args.mask.backend(robot.camera)?;
     for (name, course) in courses {
         course.validate()?;
         let dir = args.out.join(&name);
         fs::create_dir(&dir)?;
         write_json(&dir.join("course.json"), &course)?;
-        let classical = run(&course, &dir, &args, camera, Some(&mut Classical))?;
-        let oracle_diagnostic = run(&course, &dir, &args, camera, None)?;
-        report.classical_completed += usize::from(classical.outcome == Outcome::Completed);
+        let pixel = run(&course, &dir, &args, &robot, Some(backend.as_mut()))?;
+        let oracle_diagnostic = run(&course, &dir, &args, &robot, None)?;
+        report.pixel_completed += usize::from(pixel.outcome == Outcome::Completed);
         report.oracle_completed += usize::from(oracle_diagnostic.outcome == Outcome::Completed);
         report.cases.push(CaseReport {
             name,
@@ -472,14 +526,15 @@ pub fn simulate(args: SimulateArgs) -> Result<()> {
                 .iter()
                 .filter(|t| t.kind == Kind::Junction)
                 .count(),
-            classical,
+            pixel,
             oracle_diagnostic,
         });
     }
     write_json(&args.out.join("summary.json"), &report)?;
     println!(
-        "Classical completed {}/{}. Oracle completed {}/{}.",
-        report.classical_completed,
+        "{} completed {}/{}. Oracle completed {}/{}.",
+        report.perception_backend,
+        report.pixel_completed,
         report.cases.len(),
         report.oracle_completed,
         report.cases.len()
@@ -495,6 +550,7 @@ fn create_parent(path: &Path) -> Result<()> {
 }
 
 pub fn replay(args: ReplayArgs) -> Result<()> {
+    let robot = RobotProfile::load(args.robot.as_deref())?;
     let mut paths = Vec::new();
     for entry in fs::read_dir(&args.input)? {
         let path = entry?.path();
@@ -525,17 +581,19 @@ pub fn replay(args: ReplayArgs) -> Result<()> {
         .unwrap_or(Path::new("."));
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     let mut output = BufWriter::new(temporary.as_file_mut());
-    let mut controller = Controller::new(args.track_m);
-    let mut backend = Classical;
+    let mut controller = Controller::new(args.track_m.unwrap_or(robot.drive.track_m));
+    let mut backend = args.mask.backend(robot.camera)?;
     for (tick, path) in paths.iter().enumerate() {
         let image = image::open(path)?;
         let rgb = image
             .as_rgb8()
             .with_context(|| format!("{} requires RGB8", path.display()))?;
         ensure!(
-            rgb.dimensions() == (WIDTH, HEIGHT),
-            "{} requires {WIDTH}x{HEIGHT}",
-            path.display()
+            rgb.dimensions() == (robot.camera.width, robot.camera.height),
+            "{} requires {}x{}",
+            path.display(),
+            robot.camera.width,
+            robot.camera.height,
         );
         let observation = backend.observe(rgb)?;
         append(
@@ -558,8 +616,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let input = temp.path().join("frames");
         fs::create_dir(&input).unwrap();
-        let rgb = RgbImage::from_fn(WIDTH, HEIGHT, |x, _| {
-            Rgb([if x.abs_diff(WIDTH / 2) <= 3 { 22 } else { 230 }; 3])
+        let camera = camera().unwrap();
+        let rgb = RgbImage::from_fn(camera.width, camera.height, |x, _| {
+            Rgb([if x.abs_diff(camera.width / 2) <= 3 {
+                22
+            } else {
+                230
+            }; 3])
         });
         for tick in 0..3 {
             rgb.save(input.join(frame_name(tick))).unwrap();
@@ -568,7 +631,9 @@ mod tests {
             replay(ReplayArgs {
                 input: input.clone(),
                 out: temp.path().join(file),
-                track_m: 0.14,
+                track_m: None,
+                robot: None,
+                mask: MaskArgs::default(),
             })
         };
         replay_to("first.jsonl").unwrap();
