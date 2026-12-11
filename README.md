@@ -1,10 +1,10 @@
 # AtheBlues Simulator
 
 A deterministic simulator for autonomous robotics projects. Generate a flat
-world, render RGB observations and aligned labels with configurable camera calibration, export grouped
-datasets, or run a controller against a local simulation. Rescue Line is one
-scenario profile. The public simulator needs Rust and no private model,
-calibration or controller.
+world, render RGB observations and aligned labels with configurable camera
+calibration, export grouped datasets, or run a controller against a local
+simulation. Rescue Line is one scenario profile. The public simulator needs
+Rust and no private model, calibration or controller.
 
 ## Quick start
 
@@ -21,6 +21,25 @@ out=output/quickstart
 "$sim" validate --dataset "$out/dataset"
 "$sim" simulate --out "$out/drive" --frames
 "$sim" replay --input "$out/drive/straight-gap/frames" --out "$out/replay.jsonl"
+```
+
+Run the public subprocess and model-neutral dataset reader.
+
+```sh
+python3 examples/runtime_client.py --simulator "$sim" --record "$out/runtime"
+python3 examples/runtime_client.py --simulator "$sim" --replay "$out/runtime"
+python3 -m venv "$out/reader-venv"
+"$out/reader-venv/bin/python" -m pip install Pillow==11.3.0
+"$out/reader-venv/bin/python" examples/read_dataset.py "$out/dataset" --limit 3
+```
+
+Generate either mirrored intersection or use the alternate rule profile.
+
+```sh
+"$sim" fixture --turn left --out "$out/left.json"
+"$sim" fixture --turn right --out "$out/right.json"
+python3 examples/runtime_client.py --simulator "$sim" --course "$out/left.json"
+"$sim" generate --rules configs/rules/generic-flat-v1.json --out "$out/generic.json"
 ```
 
 Open the PNG previews for the top-down layout, camera RGB and pixel label
@@ -47,6 +66,7 @@ with no PyTorch installation.
 ## Interfaces and scope
 
 - [Public contracts](docs/contracts/README.md)
+- [RCJ27 handoff](docs/rcj27-handoff.md) and [M2 verification](docs/m2-verification.md)
 - [Dataset format and coordinates](docs/dataset-format.md)
 - [Rules and geometry](docs/rules-and-geometry.md)
 - [Sim-to-real evaluation](docs/sim-to-real.md)

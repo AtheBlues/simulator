@@ -21,3 +21,18 @@ cargo run --locked -j 1 --example render_gallery -- output/m2-worlds
 ```
 
 Generated outputs are local artifacts; the images show the actual renderer output, not a hand-drawn mockup.
+
+
+To use the fixtures from the public CLI:
+
+```sh
+sim=target/release/atheblues-simulator
+"$sim" fixture --turn left --out output/left.json
+"$sim" fixture --turn right --out output/right.json
+"$sim" simulate --course output/left.json --out output/left-drive --frames
+```
+
+Dataset v1 exports continue to use course schema 1 and exact binary labels.
+The standalone mirrored course files use schema 2. For a different planar
+scale and line width, generate a course with
+`--rules configs/rules/generic-flat-v1.json` and load it with `runtime --course`.

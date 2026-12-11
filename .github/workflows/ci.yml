@@ -20,3 +20,11 @@ jobs:
           ATHEBLUES_GENERATOR_COMMIT: ${{ github.sha }}
       - run: target/debug/atheblues-simulator dataset --samples 24 --out output/ci
       - run: target/debug/atheblues-simulator validate --dataset output/ci
+      - run: target/debug/atheblues-simulator validate --dataset fixtures/dataset-v1
+      - run: python -m pip install Pillow==11.3.0
+      - run: python examples/read_dataset.py output/ci --limit 3
+      - run: target/debug/atheblues-simulator fixture --turn left --out output/ci-left.json
+      - run: target/debug/atheblues-simulator fixture --turn right --out output/ci-right.json
+      - run: python examples/runtime_client.py --course output/ci-left.json --steps 2 --record output/ci-runtime
+      - run: python examples/runtime_client.py --course output/ci-left.json --replay output/ci-runtime
+      - run: python examples/runtime_client.py --course output/ci-right.json --steps 2 --no-reflectance

@@ -6,6 +6,9 @@ robot calibration, model preprocessing, training, weights, inference and
 competition decisions. The consumer can launch the simulator as a separate
 executable and read neutral files or its subprocess protocol.
 
+- [Dataset v1 contract and fixture](dataset-v1.md)
+- [Subprocess runtime v1 contract and client](runtime-v1.md)
+
 ## M2 integration plan
 
 The local integration base is `3db8be25788afea8643fd5ec13a8bfe905900923`.
