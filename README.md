@@ -1,7 +1,7 @@
 # AtheBlues Simulator
 
 A deterministic simulator for autonomous robotics projects. Generate a flat
-world, render calibrated RGB observations and aligned labels, export grouped
+world, render RGB observations and aligned labels with configurable camera calibration, export grouped
 datasets, or run a controller against a local simulation. Rescue Line is one
 scenario profile. The public simulator needs Rust and no private model,
 calibration or controller.
@@ -39,9 +39,10 @@ artifacts you need.
 ## Dev container
 
 Use **Dev Containers: Reopen in Container** for the pinned Rust and Python
-tools. The container also provides Bun, Node.js and `uv`. First setup can
-install the optional development agent CLIs. The simulator CI builds,
-tests and validates a synthetic dataset with no PyTorch installation.
+tools. The container also provides Bun, Node.js and `uv`. Run
+`bash .devcontainer/setup.sh` if you want the optional development agent
+CLIs. The simulator CI builds, tests and validates a synthetic dataset
+with no PyTorch installation.
 
 ## Interfaces and scope
 
