@@ -17,6 +17,8 @@ class Predictor:
 
     def __init__(self, checkpoint, device="cpu"):
         self.checkpoint = Path(checkpoint).resolve()
+        manifest_path = Path(str(self.checkpoint) + ".manifest.json")
+        self.model_paths = (self.checkpoint,)
         self.device = torch.device(device)
         torch.set_num_threads(1)
         with safe_open(self.checkpoint, framework="pt", device="cpu") as weights:
@@ -25,7 +27,6 @@ class Predictor:
             if manifest_schema is not None:
                 if manifest_schema != "1":
                     raise ValueError(f"Unsupported model manifest schema: {manifest_schema}")
-                manifest_path = Path(str(self.checkpoint) + ".manifest.json")
                 try:
                     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                 except (OSError, ValueError) as error:
@@ -55,6 +56,8 @@ class Predictor:
                 raise ValueError("Checkpoint class IDs do not match binary line segmentation")
             self.model = Segmenter(channels).to(self.device)
             self.model.load_state_dict({name: weights.get_tensor(name) for name in weights.keys()})
+        if manifest_path.exists():
+            self.model_paths = (self.checkpoint, manifest_path.resolve(strict=True))
         self.model.eval()
 
     @torch.inference_mode()

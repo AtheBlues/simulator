@@ -46,14 +46,14 @@ def run(checkpoint, source, output, device="cpu"):
             outputs = [output / f"{source.stem}.png"]
         results_path = None
 
+    predictor = load_predictor(checkpoint, device)
     destinations = [*outputs, *([results_path] if results_path is not None else [])]
-    reject_input_overwrite(frames, destinations)
+    reject_input_overwrite([*frames, *predictor.model_paths], destinations)
     if is_sequence or output.suffix.lower() != ".png" or output.is_dir():
         output.mkdir(parents=True, exist_ok=True)
     else:
         output.parent.mkdir(parents=True, exist_ok=True)
 
-    predictor = load_predictor(checkpoint, device)
     records = []
     for frame, destination in zip(frames, outputs):
         with Image.open(frame) as source_image:

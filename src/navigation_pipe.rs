@@ -4,7 +4,7 @@ use image::{GrayImage, RgbImage};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 #[cfg(unix)]
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::{
     ffi::OsString,
     io::{BufReader, BufWriter, Read, Write},
@@ -18,10 +18,13 @@ use std::{
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
 static ACTIVE_PROCESS_GROUP: AtomicI32 = AtomicI32::new(0);
+#[cfg(unix)]
+static IN_FLIGHT_SIGINT: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(unix)]
 struct InterruptGuard {
     previous: libc::sigaction,
+    disarmed: bool,
 }
 
 #[cfg(unix)]
@@ -42,7 +45,10 @@ impl InterruptGuard {
         if unsafe { libc::sigaction(libc::SIGINT, &action, &mut previous) } == -1 {
             return Err(std::io::Error::last_os_error()).context("installing SIGINT handler");
         }
-        Ok(Self { previous })
+        Ok(Self {
+            previous,
+            disarmed: false,
+        })
     }
 
     fn set_process_group(&self, process_group: u32) {
@@ -54,25 +60,38 @@ impl InterruptGuard {
             unsafe { libc::kill(-(process_group as libc::pid_t), libc::SIGINT) };
         }
     }
+
+    fn disarm(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        ACTIVE_PROCESS_GROUP.store(0, Ordering::SeqCst);
+        while IN_FLIGHT_SIGINT.load(Ordering::SeqCst) != 0 {
+            thread::yield_now();
+        }
+        // SAFETY: previous was returned by sigaction when this guard installed its handler.
+        unsafe { libc::sigaction(libc::SIGINT, &self.previous, std::ptr::null_mut()) };
+        self.disarmed = true;
+    }
 }
 
 #[cfg(unix)]
 impl Drop for InterruptGuard {
     fn drop(&mut self) {
-        ACTIVE_PROCESS_GROUP.store(0, Ordering::SeqCst);
-        // SAFETY: previous was returned by sigaction when this guard installed its handler.
-        unsafe { libc::sigaction(libc::SIGINT, &self.previous, std::ptr::null_mut()) };
+        self.disarm();
     }
 }
 
 #[cfg(unix)]
 extern "C" fn forward_sigint(_: libc::c_int) {
+    IN_FLIGHT_SIGINT.fetch_add(1, Ordering::SeqCst);
     INTERRUPTED.store(true, Ordering::SeqCst);
     let process_group = ACTIVE_PROCESS_GROUP.load(Ordering::SeqCst);
     if process_group > 0 {
         // SAFETY: kill() is async-signal-safe and the negated child PID targets its process group.
         unsafe { libc::kill(-process_group, libc::SIGINT) };
     }
+    IN_FLIGHT_SIGINT.fetch_sub(1, Ordering::SeqCst);
 }
 
 #[cfg(unix)]
@@ -83,6 +102,11 @@ fn was_interrupted() -> bool {
 #[cfg(not(unix))]
 fn was_interrupted() -> bool {
     false
+}
+
+pub(super) fn check_interrupted() -> Result<()> {
+    ensure!(!was_interrupted(), "interrupted by SIGINT");
+    Ok(())
 }
 
 pub(super) struct MaskProcess {
@@ -175,12 +199,16 @@ impl MaskProcess {
             }
         }
     }
+
+    pub(super) fn check_interrupted(&self) -> Result<()> {
+        check_interrupted()
+    }
 }
 
 impl Drop for MaskProcess {
     fn drop(&mut self) {
         self.requests.take();
-        if let Some(mut child) = self.child.take() {
+        if let Some(child) = self.child.as_mut() {
             #[cfg(unix)]
             // SAFETY: the child was assigned its own process group at spawn;
             // its OS process ID is a valid positive pid_t for that group.
@@ -189,6 +217,12 @@ impl Drop for MaskProcess {
                 let _ = libc::kill(process_group, libc::SIGKILL);
             }
             let _ = child.kill();
+        }
+        // Wait for any handler already using the group ID before the asynchronous
+        // reaper can release the child PID for reuse.
+        #[cfg(unix)]
+        self._interrupt.disarm();
+        if let Some(mut child) = self.child.take() {
             let _ = thread::Builder::new()
                 .name("mask-process-reaper".into())
                 .spawn(move || {

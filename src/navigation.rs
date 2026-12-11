@@ -34,6 +34,10 @@ struct Observation {
 /// Backends receive a single RGB8 frame and the fixed camera geometry contract.
 trait Perception {
     fn observe(&mut self, rgb: &RgbImage) -> Result<Option<Observation>>;
+
+    fn check_interrupted(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 struct Classical(Camera);
@@ -76,6 +80,10 @@ impl Perception for MaskPerception {
             76,
             19,
         ))
+    }
+
+    fn check_interrupted(&self) -> Result<()> {
+        self.process.check_interrupted()
     }
 }
 

@@ -402,6 +402,9 @@ fn run(
         metrics.travelled_m += command.speed_mps * DT;
         metrics.elapsed_ms += STEP_MS;
     }
+    if let Some(perception) = perception.as_deref() {
+        perception.check_interrupted()?;
+    }
     metrics.progress_m = route.progress - initial_progress;
     metrics.rms_cross_track_m = (metrics.rms_cross_track_m / metrics.steps as f64).sqrt();
     log.flush()?;
@@ -514,8 +517,11 @@ pub fn simulate(args: SimulateArgs) -> Result<()> {
         write_json(&dir.join("course.json"), &course)?;
         let pixel = {
             let mut backend = args.mask.backend(robot.camera)?;
-            run(&course, &dir, &args, &robot, Some(backend.as_mut()))?
+            let result = run(&course, &dir, &args, &robot, Some(backend.as_mut()))?;
+            backend.check_interrupted()?;
+            result
         };
+        pipe::check_interrupted()?;
         let oracle_diagnostic = run(&course, &dir, &args, &robot, None)?;
         report.pixel_completed += usize::from(pixel.outcome == Outcome::Completed);
         report.oracle_completed += usize::from(oracle_diagnostic.outcome == Outcome::Completed);
@@ -619,6 +625,8 @@ pub fn replay(args: ReplayArgs) -> Result<()> {
             &Step::new(tick as u64, observation, &mut controller),
         )?;
     }
+    drop(backend);
+    pipe::check_interrupted()?;
     output.flush()?;
     drop(output);
     temporary.persist_noclobber(&args.out)?;
