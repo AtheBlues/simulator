@@ -3,6 +3,7 @@ mod dataset;
 mod navigation;
 mod render;
 mod robot;
+mod runtime;
 mod track;
 
 use anyhow::Result;
@@ -51,6 +52,7 @@ enum Turn {
 
 #[derive(Subcommand)]
 enum Command {
+    Runtime(runtime::Args),
     Simulate(navigation::SimulateArgs),
     Replay(navigation::ReplayArgs),
     Generate {
@@ -127,6 +129,7 @@ fn parent(path: &Path) -> Result<()> {
 }
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::Runtime(args) => runtime::run(args),
         Command::Simulate(args) => navigation::simulate(args),
         Command::Replay(args) => navigation::replay(args),
         Command::Generate { track, out } => {
