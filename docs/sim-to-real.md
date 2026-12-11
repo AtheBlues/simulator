@@ -6,7 +6,7 @@ Compare synthetic-only, real-only and synthetic-pretrained models on the same he
 
 ## Capture handoff
 
-Copy [the provisional robot profile](../configs/robot/provisional.toml) into ignored `output/`, then fill in the camera model and interface, raw RGB availability, capture resolution and frame rate, camera mount height and approximate pitch, effective track width, wheelbase, wheel diameter, motor and driver models, and onboard compute. The profile records the reported HuskyCam and Raspberry Pi 4 with 2 GB RAM. Raw frame access, Pi 5 migration and accelerator selection remain hardware verification items.
+Copy [the provisional robot profile](../configs/robot/provisional.toml) into ignored `output/`, then fill in the camera model and interface, raw RGB availability, capture resolution and frame rate, camera mount height and approximate pitch, effective track width, wheelbase, wheel diameter, motor and driver models, and onboard compute. Keep measured hardware details and calibration in the private consumer workspace. The committed profile is a simulation example. Raw frame access and onboard processing capability require bench measurements.
 
 ```sh
 mkdir -p output
