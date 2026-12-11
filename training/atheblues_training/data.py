@@ -11,6 +11,25 @@ def tensor(image):
     return torch.frombuffer(bytearray(image.tobytes()), dtype=torch.uint8)
 
 
+def letterbox_geometry(source_size, target_size):
+    source_width, source_height = source_size
+    width, height = target_size
+    if min(source_width, source_height, width, height) < 1:
+        raise ValueError("Image dimensions must be positive")
+    scale = min(width / source_width, height / source_height)
+    scaled = (max(1, round(source_width * scale)), max(1, round(source_height * scale)))
+    offset = ((width - scaled[0]) // 2, (height - scaled[1]) // 2)
+    return scaled, offset
+
+
+def letterbox(image, target_size, fill):
+    scaled, offset = letterbox_geometry(image.size, target_size)
+    resampling = Image.Resampling.BILINEAR if image.mode == "RGB" else Image.Resampling.NEAREST
+    canvas = Image.new(image.mode, target_size, fill)
+    canvas.paste(image.resize(scaled, resampling), offset)
+    return canvas, scaled, offset
+
+
 class Frames(Dataset):
     def __init__(self, root, split, size=(128, 96), augment=False):
         self.root = Path(root).resolve()
@@ -55,14 +74,9 @@ class Frames(Dataset):
                 raise ValueError(f"Invalid image/mask pair: {row['sample_id']}")
             if mask.getextrema()[1] > 1:
                 raise ValueError(f"Invalid mask IDs: {row['sample_id']}")
+            picture, _, _ = letterbox(rgb, self.size, (115, 115, 115))
+            target, _, _ = letterbox(mask, self.size, 255)
             width, height = self.size
-            scale = min(width / rgb.width, height / rgb.height)
-            scaled = tuple(max(1, round(d * scale)) for d in rgb.size)
-            offset = ((width - scaled[0]) // 2, (height - scaled[1]) // 2)
-            picture = Image.new("RGB", self.size, (115, 115, 115))
-            target = Image.new("L", self.size, 255)
-            picture.paste(rgb.resize(scaled, Image.Resampling.BILINEAR), offset)
-            target.paste(mask.resize(scaled, Image.Resampling.NEAREST), offset)
         x = tensor(picture).view(height, width, 3).permute(2, 0, 1).float().div_(255)
         y = tensor(target).view(height, width).long()
         if self.augment and torch.rand(()) < 0.5:

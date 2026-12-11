@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import argparse
+import hashlib
 import json
+import platform
+import sys
 from pathlib import Path
 
 import torch
@@ -10,6 +13,31 @@ from torch.utils.data import DataLoader, Subset
 from .data import Frames
 from .evaluate import evaluate
 from .model import Segmenter
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def dataset_provenance(root):
+    root = Path(root)
+    digest = hashlib.sha256()
+    for name in ("dataset.json", "samples.jsonl"):
+        content = (root / name).read_bytes()
+        digest.update(name.encode("utf-8") + b"\0" + content)
+    metadata = json.loads((root / "dataset.json").read_text(encoding="utf-8"))
+    return {
+        "sha256": digest.hexdigest(),
+        "schema": metadata["schema"],
+        "generator_version": metadata.get("generator_version"),
+        "generator_commit": metadata.get("generator_commit"),
+        "options": metadata.get("options"),
+        "counts": metadata.get("counts"),
+    }
 
 
 def main():
@@ -31,7 +59,10 @@ def main():
     checkpoint = Path(args.checkpoint)
     if checkpoint.exists():
         parser.error("Checkpoint already exists")
-    torch.set_num_threads(2)
+    manifest_path = Path(str(checkpoint) + ".manifest.json")
+    if manifest_path.exists():
+        parser.error("Checkpoint manifest already exists")
+    torch.set_num_threads(1)
     torch.manual_seed(args.seed)
     torch.use_deterministic_algorithms(True)
     size = (args.width, args.height)
@@ -46,6 +77,7 @@ def main():
     model = Segmenter(args.channels).to(args.device)
     optimizer = torch.optim.Adam(model.parameters(), lr=0.003)
     criterion = torch.nn.CrossEntropyLoss(weight=torch.tensor([1.0, 5.0], device=args.device), ignore_index=255)
+    final_scores = None
     for epoch in range(args.epochs):
         model.train()
         total = 0.0
@@ -56,12 +88,80 @@ def main():
             optimizer.step()
             total += loss.item() * len(x)
         scores = evaluate(model, val_batches, args.device)
+        final_scores = scores
         print(json.dumps({"epoch": epoch + 1, "train_samples": len(train), "loss": total / len(train),
                           "evaluation": "training_subset" if args.overfit else "validation", **scores}))
     state = {key: value.detach().cpu().contiguous() for key, value in model.state_dict().items()}
-    metadata = {key: str(value) for key, value in vars(args).items()}
+    metadata = {
+        "model_manifest_schema": "1",
+        "model_version": "segmenter-v1",
+        "architecture": "Segmenter",
+        "channels": str(args.channels),
+        "width": str(args.width),
+        "height": str(args.height),
+        "class_ids": "[0,1]",
+        "normalization": "rgb8_divide_by_255",
+        "letterbox": "fit_bilinear_fill_115_centered",
+        "seed": str(args.seed),
+        "epochs": str(args.epochs),
+        "batch_size": str(args.batch_size),
+        "workers": str(args.workers),
+    }
     with checkpoint.open("xb") as file:
         file.write(save(state, metadata=metadata))
+    manifest = {
+        "schema": 1,
+        "model_version": "segmenter-v1",
+        "weights": checkpoint.name,
+        "weights_sha256": sha256_file(checkpoint),
+        "architecture": {"name": "Segmenter", "channels": args.channels},
+        "input": {
+            "width": args.width,
+            "height": args.height,
+            "color": "RGB8",
+            "normalization": "float32 RGB divided by 255 to [0,1]",
+            "letterbox": {
+                "scale": "min(target_width/source_width, target_height/source_height)",
+                "rounding": "Python round (ties to even), minimum 1",
+                "centering": "integer floor offset on left and top",
+                "rgb_fill": [115, 115, 115],
+                "resize": "PIL bilinear",
+            },
+        },
+        "classes": [
+            {"id": 0, "name": "background"},
+            {"id": 1, "name": "visible_black_line"},
+        ],
+        "output": {"format": "PNG", "mode": "L", "ids": [0, 1], "coordinates": "original image"},
+        "training": {
+            "seed": args.seed,
+            "epochs": args.epochs,
+            "batch_size": args.batch_size,
+            "workers": args.workers,
+            "device": args.device,
+            "cpu_threads": 1,
+            "learning_rate": 0.003,
+            "optimizer": "Adam",
+            "loss": "weighted cross entropy, class weights [1.0, 5.0], ignore_index 255",
+            "deterministic_algorithms": True,
+            "augmentation": "paired horizontal flip with probability 0.5 unless --overfit is nonzero",
+            "options": {
+                "overfit": args.overfit,
+                "width": args.width,
+                "height": args.height,
+                "channels": args.channels,
+            },
+        },
+        "dataset": dataset_provenance(args.dataset),
+        "evaluation": {
+            "split": "train subset" if args.overfit else "val",
+            "metrics": final_scores,
+        },
+        "runtime": {"python": platform.python_version(), "torch": torch.__version__, "platform": sys.platform},
+    }
+    with manifest_path.open("x", encoding="utf-8") as file:
+        json.dump(manifest, file, indent=2, sort_keys=True)
+        file.write("\n")
 
 
 if __name__ == "__main__":
