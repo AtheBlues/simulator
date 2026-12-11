@@ -13,12 +13,3 @@ fi
 if ! command -v vibe >/dev/null 2>&1; then
     uv tool install --python 3.14 mistral-vibe
 fi
-
-if [[ ! -x .venv/bin/python ]]; then
-    uv venv --python 3.11 .venv
-fi
-uv pip install \
-    --python .venv/bin/python \
-    --index-strategy unsafe-best-match \
-    --extra-index-url https://download.pytorch.org/whl/cpu \
-    -r training/requirements-cpu.txt

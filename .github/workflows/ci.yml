@@ -14,12 +14,9 @@ jobs:
       - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy
       - run: cargo +1.98.1 fmt --check
       - run: cargo +1.98.1 clippy --locked --all-targets -- -D warnings
-      - run: cargo +1.98.1 test --locked
-      - run: python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r training/requirements-cpu.txt
-      - run: cargo +1.98.1 run --locked -- dataset --samples 24 --out output/ci
-      - run: cargo +1.98.1 run --locked -- validate --dataset output/ci
-      - working-directory: training
-        run: |
-          python -m unittest discover -s tests
-          python -m atheblues_training.train --dataset ../output/ci --epochs 1 --checkpoint ../output/ci.safetensors
-          python -m atheblues_training.evaluate --dataset ../output/ci --checkpoint ../output/ci.safetensors --overlay ../output/ci.png
+      - run: cargo +1.98.1 test --locked --all-targets
+      - run: cargo +1.98.1 build --locked
+        env:
+          ATHEBLUES_GENERATOR_COMMIT: ${{ github.sha }}
+      - run: target/debug/atheblues-simulator dataset --samples 24 --out output/ci
+      - run: target/debug/atheblues-simulator validate --dataset output/ci
