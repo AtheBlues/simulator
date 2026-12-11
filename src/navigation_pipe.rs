@@ -85,10 +85,8 @@ impl Drop for MaskProcess {
         }
         // Join only if it already stopped; a broken external process cannot
         // make this destructor wait indefinitely.
-        if let Some(worker) = self.worker.take() {
-            if worker.is_finished() {
-                let _ = worker.join();
-            }
+        if let Some(worker) = self.worker.take().filter(|worker| worker.is_finished()) {
+            let _ = worker.join();
         }
     }
 }
