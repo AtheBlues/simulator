@@ -43,6 +43,12 @@ impl TrackArgs {
     }
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Turn {
+    Left,
+    Right,
+}
+
 #[derive(Subcommand)]
 enum Command {
     Simulate(navigation::SimulateArgs),
@@ -50,6 +56,13 @@ enum Command {
     Generate {
         #[command(flatten)]
         track: TrackArgs,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Write a mirrored flat intersection fixture as a course file.
+    Fixture {
+        #[arg(long, value_enum)]
+        turn: Turn,
         #[arg(long)]
         out: PathBuf,
     },
@@ -118,6 +131,12 @@ fn main() -> Result<()> {
         Command::Replay(args) => navigation::replay(args),
         Command::Generate { track, out } => {
             let course = Course::generate(track.seed, track.length, track.grid, track.rules()?)?;
+            parent(&out)?;
+            write(&out, &course)
+        }
+        Command::Fixture { turn, out } => {
+            let course = Course::mirrored_fixture(matches!(turn, Turn::Right));
+            course.validate()?;
             parent(&out)?;
             write(&out, &course)
         }

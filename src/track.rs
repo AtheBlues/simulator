@@ -178,7 +178,6 @@ impl Course {
     /// arm and a quadratic corner. `mirrored == false` selects the east arm
     /// (the robot's left when approaching south); `true` reflects the layout
     /// and selects the west arm. The geometry is planar.
-    #[allow(dead_code)] // Used by the gallery now and the fixture CLI after integration.
     pub fn mirrored_fixture(mirrored: bool) -> Self {
         const RULE_SOURCE: &str =
             "https://junior.robocup.org/wp-content/uploads/2026/11/RCJRescueLine2027-final.pdf";
