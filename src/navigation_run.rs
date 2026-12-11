@@ -28,6 +28,9 @@ pub struct SimulateArgs {
     /// Evaluate only this generated 8-tile course seed.
     #[arg(long)]
     seed: Option<u64>,
+    /// Evaluate a saved, explicitly selected course.
+    #[arg(long, conflicts_with = "seed")]
+    course: Option<PathBuf>,
     /// Effective differential-drive track width in metres.
     #[arg(long, value_parser = parse_track)]
     track_m: Option<f64>,
@@ -472,9 +475,14 @@ fn fixture(name: &str, ports: &[usize], rules: Rules) -> (String, Course) {
     )
 }
 
-pub fn simulate(args: SimulateArgs) -> Result<()> {
+fn evaluation_courses(args: &SimulateArgs) -> Result<Vec<(String, Course)>> {
+    if let Some(path) = &args.course {
+        let course = crate::dataset::read::<Course>(path)?;
+        course.validate()?;
+        return Ok(vec![("custom".into(), course)]);
+    }
+
     let rules: Rules = serde_json::from_str(include_str!("../configs/rules/rcj-2027.json"))?;
-    let robot = RobotProfile::load(args.robot.as_deref())?;
     let seeds = args.seed.as_slice();
     let mut courses = if seeds.is_empty() {
         vec![
@@ -497,6 +505,12 @@ pub fn simulate(args: SimulateArgs) -> Result<()> {
         );
         courses.push((format!("seed-{seed}"), course));
     }
+    Ok(courses)
+}
+
+pub fn simulate(args: SimulateArgs) -> Result<()> {
+    let robot = RobotProfile::load(args.robot.as_deref())?;
+    let courses = evaluation_courses(&args)?;
     create_parent(&args.out)?;
     fs::create_dir(&args.out).with_context(|| format!("creating {}", args.out.display()))?;
     let mut report = Report {
