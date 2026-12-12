@@ -15,7 +15,9 @@ the M1 base. No remote branch or release is required.
 
 Run these command blocks from the private checkout root in one shell session.
 The source is extracted into a detached worktree at the exact tested commit,
-so local edits in the checkout cannot change the acceptance build.
+so local edits in the checkout cannot change the acceptance build. Each run
+uses a new acceptance directory, so rerunning the setup after cleanup does not
+collide with datasets or traces from an earlier run.
 
 ```sh
 set -eu
@@ -30,7 +32,7 @@ git worktree add --detach "$source_dir" "$tested_revision"
 [ "$(git -C "$source_dir" rev-parse HEAD)" = "$tested_revision" ] || { echo "worktree is not the tested revision" >&2; exit 1; }
 (cd "$source_dir" && ATHEBLUES_GENERATOR_COMMIT="$tested_revision" cargo build --locked --release)
 sim="$source_dir/target/release/atheblues-simulator"
-out=output/rcj27-acceptance
+out="$(mktemp -d output/rcj27-acceptance.XXXXXX)"
 "$sim" dataset --seed 42 --samples 24 --workers 2 --out "$out/dataset"
 "$sim" validate --dataset "$out/dataset"
 "$sim" fixture --turn left --out "$out/left.json"
@@ -45,8 +47,8 @@ accessible to the evaluator.
 
 ```sh
 "$sim" runtime \
-  --course output/rcj27-acceptance/right.json \
-  --evaluator-out output/rcj27-acceptance/right-truth.jsonl
+  --course "$out/right.json" \
+  --evaluator-out "$out/right-truth.jsonl"
 ```
 
 Send `{"id":0,"op":"hello","version":1}` followed by
@@ -81,7 +83,9 @@ dependencies and private confirmation gate. Keep private captures, geometry,
 policy and model artifacts in the private checkout.
 
 After the simulator and client commands finish, remove the temporary source
-worktree while retaining the generated acceptance outputs:
+worktree while retaining the generated acceptance outputs. This also removes
+the built binary. To restore it, rerun the setup block with the same bundle;
+it creates a new worktree and a new acceptance directory.
 
 ```sh
 git worktree remove --force "$source_dir"
