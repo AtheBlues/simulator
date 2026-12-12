@@ -34,10 +34,10 @@ python3 simulator-public/examples/runtime_client.py --simulator "$sim" \
   --replay "$out/left-runtime" --course "$out/left.json"
 ```
 
-The example runtime client has a 1,000-step limit. These commands exercise the
-public interface; they do not establish the separate five-map, 1,500-step
-runtime-smoke acceptance target. That target needs a dedicated client and
-evidence before it can be claimed. The runtime has no wall-clock pacing.
+The example runtime client has a 1,000-step limit. The dedicated
+[runtime smoke fixture](runtime-smoke.md) exercises the five-map, 1,500-step
+acceptance suite on the Reality Engine revision. Both use the simulator clock
+without wall-clock pacing.
 
 The subprocess protocol uses LF-delimited JSON headers and then exactly the
 declared RGB payload bytes. Send `{"id":0,"op":"hello","version":1}`
