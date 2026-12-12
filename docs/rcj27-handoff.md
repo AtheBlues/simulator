@@ -3,8 +3,8 @@
 ## Verified public source pin
 
 On 2026-12-12, the public `AtheBlues/simulator` branch `refs/heads/main`
-resolved to `dea735f237197c00f1235909e436528d9acf4591`. This worktree is at
-the same commit. It is a reachable public source pin implementing
+resolved to `dea735f237197c00f1235909e436528d9acf4591`. This reachable
+public source pin implements
 [dataset v1](contracts/dataset-v1.md) and [runtime v1](contracts/runtime-v1.md).
 This verifies source availability and the documented interface; it does not
 reproduce the acceptance measurements below or establish private consumer

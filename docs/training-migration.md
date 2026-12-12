@@ -47,8 +47,10 @@ The retained public package contains:
 The M2 record reports six passing legacy Python tests and a local one-epoch
 train/evaluate smoke. That is historical public evidence for the then-run
 suite and basic I/O only; it is not evidence for the missing rejection,
-interruption, retry, or concurrency cases above. The implementation and
-current tests can be inspected in `training/atheblues_training/` and
+interruption, retry, or concurrency cases above. The RCJ27 manager separately reported 11 passing tests and ONNX parity after
+importing the M1 source. That report has no exact import pin or individual
+results for the gates above. The implementation and current public tests can
+be inspected in `training/atheblues_training/` and
 `training/tests/`.
 
 Until the missing evidence is supplied and the maintainer approves cleanup,
@@ -71,25 +73,18 @@ test "$(git -C simulator-public rev-parse HEAD)" = \
   a9f27c07439d9c7625cf69e7d714edb1fdcd1b07
 ```
 
-## Draft message to the RCJ27 manager
+## Historical training reproduction
 
-**Draft only; not sent.**
+The archived M1 package and root license can be exported from a public
+checkout at the source pin:
 
-> Hi Jack,
->
-> The public simulator is pinned at `dea735f237197c00f1235909e436528d9acf4591`,
-> and the public training source is available at
-> `a9f27c07439d9c7625cf69e7d714edb1fdcd1b07`. We are keeping `training/` in
-> place until the private migration gates have independent evidence. Could you
-> provide a redacted report with the exact source and import commits, any
-> import changes, license/provenance confirmation, and test/tool versions?
->
-> Please include separate pass/fail results for: rejection of a missing
-> sidecar, a sidecar naming different weights, and a wrong weights digest;
-> interruption at each publication boundary with no weights visible without
-> the matching manifest; retry of a matching orphan without replacing an
-> unrelated checkpoint; and two writers targeting the same path. A concise
-> redacted summary is enough; no weights, captures, geometry, controller
-> policy, or other private artifacts need to be transferred.
->
-> Thanks.
+```sh
+mkdir -p output
+git archive --format=tar --output=output/m1-training-source.tar \
+  a9f27c07439d9c7625cf69e7d714edb1fdcd1b07 LICENSE training
+```
+
+See [M1 integration](m1-integration.md) for the historical CPU environment,
+training and frame replay commands. A fresh train/evaluate run verifies
+basic checkpoint I/O. The independent migration report must also cover the
+publication and rejection cases above.
