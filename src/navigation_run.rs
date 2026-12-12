@@ -626,10 +626,16 @@ pub fn replay(args: ReplayArgs) -> Result<()> {
         )?;
     }
     drop(backend);
-    pipe::check_interrupted()?;
     output.flush()?;
     drop(output);
+    // Disarming the handler drains any active forwarder; check immediately
+    // before publication so a late Ctrl-C cannot publish a successful replay.
+    pipe::check_interrupted()?;
     temporary.persist_noclobber(&args.out)?;
+    if let Err(interrupted) = pipe::check_interrupted() {
+        let _ = fs::remove_file(&args.out);
+        return Err(interrupted);
+    }
     Ok(())
 }
 

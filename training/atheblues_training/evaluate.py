@@ -10,6 +10,7 @@ from safetensors import safe_open
 from torch.utils.data import DataLoader
 
 from .data import Frames
+from .inference import validate_checkpoint_manifest
 from .model import Segmenter
 
 
@@ -84,7 +85,8 @@ def main():
     args = parser.parse_args()
     torch.set_num_threads(1)
     with safe_open(args.checkpoint, framework="pt") as checkpoint:
-        meta = checkpoint.metadata()
+        meta = checkpoint.metadata() or {}
+        validate_checkpoint_manifest(args.checkpoint, meta)
         model = Segmenter(int(meta["channels"]))
         model.load_state_dict({name: checkpoint.get_tensor(name) for name in checkpoint.keys()})
     frames = Frames(args.dataset, args.split, (int(meta["width"]), int(meta["height"])))

@@ -12,37 +12,44 @@ from .data import letterbox, tensor
 from .model import Segmenter
 
 
+def validate_checkpoint_manifest(checkpoint, metadata):
+    """Validate the provenance sidecar required by M1 checkpoints."""
+    manifest_schema = metadata.get("model_manifest_schema")
+    if manifest_schema is None:
+        return
+    if manifest_schema != "1":
+        raise ValueError(f"Unsupported model manifest schema: {manifest_schema}")
+
+    checkpoint = Path(checkpoint).resolve(strict=True)
+    manifest_path = Path(str(checkpoint) + ".manifest.json")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError("Checkpoint is missing a valid provenance manifest") from error
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schema") != 1
+        or manifest.get("weights") != checkpoint.name
+    ):
+        raise ValueError("Checkpoint provenance manifest does not match the weights")
+    digest = hashlib.sha256()
+    with checkpoint.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if manifest.get("weights_sha256") != digest.hexdigest():
+        raise ValueError("Checkpoint provenance manifest checksum does not match the weights")
+
+
 class Predictor:
     """A loaded SafeTensors segmenter that can be reused across frames."""
 
     def __init__(self, checkpoint, device="cpu"):
         self.checkpoint = Path(checkpoint).resolve()
-        manifest_path = Path(str(self.checkpoint) + ".manifest.json")
-        self.model_paths = (self.checkpoint,)
         self.device = torch.device(device)
         torch.set_num_threads(1)
         with safe_open(self.checkpoint, framework="pt", device="cpu") as weights:
             metadata = weights.metadata() or {}
-            manifest_schema = metadata.get("model_manifest_schema")
-            if manifest_schema is not None:
-                if manifest_schema != "1":
-                    raise ValueError(f"Unsupported model manifest schema: {manifest_schema}")
-                try:
-                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                except (OSError, ValueError) as error:
-                    raise ValueError("Checkpoint is missing a valid provenance manifest") from error
-                if (
-                    not isinstance(manifest, dict)
-                    or manifest.get("schema") != 1
-                    or manifest.get("weights") != self.checkpoint.name
-                ):
-                    raise ValueError("Checkpoint provenance manifest does not match the weights")
-                digest = hashlib.sha256()
-                with self.checkpoint.open("rb") as file:
-                    for chunk in iter(lambda: file.read(1024 * 1024), b""):
-                        digest.update(chunk)
-                if manifest.get("weights_sha256") != digest.hexdigest():
-                    raise ValueError("Checkpoint provenance manifest checksum does not match the weights")
+            validate_checkpoint_manifest(self.checkpoint, metadata)
             try:
                 self.width = int(metadata["width"])
                 self.height = int(metadata["height"])
@@ -56,9 +63,15 @@ class Predictor:
                 raise ValueError("Checkpoint class IDs do not match binary line segmentation")
             self.model = Segmenter(channels).to(self.device)
             self.model.load_state_dict({name: weights.get_tensor(name) for name in weights.keys()})
-        if manifest_path.exists():
-            self.model_paths = (self.checkpoint, manifest_path.resolve(strict=True))
         self.model.eval()
+
+    def protected_model_paths(self):
+        """Return the model files that exist now, including a newly added sidecar."""
+        paths = [self.checkpoint]
+        manifest_path = Path(str(self.checkpoint) + ".manifest.json")
+        if manifest_path.exists():
+            paths.append(manifest_path.resolve(strict=True))
+        return tuple(paths)
 
     @torch.inference_mode()
     def predict_with_confidence(self, image):

@@ -84,8 +84,10 @@ impl Drop for InterruptGuard {
 
 #[cfg(unix)]
 extern "C" fn forward_sigint(_: libc::c_int) {
-    IN_FLIGHT_SIGINT.fetch_add(1, Ordering::SeqCst);
+    // Record interruption before touching the in-flight counter. A final caller
+    // check after disarm must still observe a handler that starts during drain.
     INTERRUPTED.store(true, Ordering::SeqCst);
+    IN_FLIGHT_SIGINT.fetch_add(1, Ordering::SeqCst);
     let process_group = ACTIVE_PROCESS_GROUP.load(Ordering::SeqCst);
     if process_group > 0 {
         // SAFETY: kill() is async-signal-safe and the negated child PID targets its process group.

@@ -48,7 +48,11 @@ def run(checkpoint, source, output, device="cpu"):
 
     predictor = load_predictor(checkpoint, device)
     destinations = [*outputs, *([results_path] if results_path is not None else [])]
-    reject_input_overwrite([*frames, *predictor.model_paths], destinations)
+    reject_input_overwrite([*frames, *predictor.protected_model_paths()], destinations)
+    if is_sequence and any(
+        path.exists() or path.is_symlink() for path in [*outputs, results_path]
+    ):
+        raise ValueError("Sequence output already contains predictions; choose a fresh directory")
     if is_sequence or output.suffix.lower() != ".png" or output.is_dir():
         output.mkdir(parents=True, exist_ok=True)
     else:

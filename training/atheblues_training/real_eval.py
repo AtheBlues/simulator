@@ -107,7 +107,11 @@ def evaluate_capture(predictor, root, split="test", predictions=None):
         input_paths = [
             root / "capture.json",
             root / "samples.jsonl",
-            *getattr(predictor, "model_paths", ()),
+            *(
+                predictor.protected_model_paths()
+                if hasattr(predictor, "protected_model_paths")
+                else ()
+            ),
             *(
                 path
                 for row in rows
