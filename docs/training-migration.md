@@ -1,72 +1,95 @@
 # RCJ27 training migration
 
-The simulator includes a deprecated training package pending confirmed private
-migration. The source revision and exact migration base are
-`a9f27c07439d9c7625cf69e7d714edb1fdcd1b07`. This merged M1 revision includes
-checkpoint manifest validation and staged, serialized checkpoint publication.
-A read-only
-`git ls-remote https://github.com/AtheBlues/rcj27.git HEAD` returned HTTP 403 in
-the integration workspace, and the GitHub connector returned 404. The
-RCJ27 manager subsequently confirmed access in the private environment and
-selected the pinned training subtree for import. Their validation is in
-progress. Keep the existing directory until the RCJ27 maintainer supplies
-the import commit and passing test results.
+## Status
+
+The public `training/` package remains deprecated and retained. The migration
+gate is not complete, so this record does not propose deleting or relocating
+it. Preserve its AGPL-3.0-only terms, upstream dependency notices, and public
+history. Keep the model-neutral simulator client and public build independent
+of PyTorch.
+
+On 2026-12-12, public `AtheBlues/simulator` `refs/heads/main` was verified at
+`dea735f237197c00f1235909e436528d9acf4591`; the current public handoff pin is
+recorded in [RCJ27 simulator handoff](rcj27-handoff.md). The original public
+training package first appears at
+`cc17231d25feccebdb585f607edabdf8f1dfb54b`; the M1 integration revision is
+`a9f27c07439d9c7625cf69e7d714edb1fdcd1b07`. These reachable public commits
+identify the public source history. They do not identify a private import
+commit or prove which exact files were imported into the RCJ27 checkout.
+
+The public root license and `training/pyproject.toml` declare
+`AGPL-3.0-only`. Keep that license and its notices with the public code.
+No public record found here establishes the private import's source mapping,
+any modifications made during import, or the complete provenance statement
+from the importing maintainer.
+
+The retained public package contains:
 
 | Source under `training/` | Purpose |
 | --- | --- |
-| `pyproject.toml`, `requirements-cpu.txt` | Python package metadata and pinned dependencies |
+| `pyproject.toml`, `requirements-cpu.txt` | Package metadata and pinned Python dependencies |
 | `atheblues_training/__init__.py`, `data.py`, `model.py`, `train.py` | Package, paired source reader, preprocessing, network and training |
 | `atheblues_training/evaluate.py`, `mask_report.py`, `real_eval.py` | Synthetic, full-resolution and capture evaluation |
-| `atheblues_training/infer.py`, `inference.py`, `stream.py` | CLI, cached inference and legacy binary perception subprocess |
-| `tests/test_data.py`, `tests/test_inference.py`, `tests/test_real_eval.py` | Integration and compatibility tests |
+| `atheblues_training/infer.py`, `inference.py`, `stream.py` | CLI, cached inference and binary perception subprocess |
+| `tests/test_data.py`, `tests/test_inference.py`, `tests/test_real_eval.py` | Data, inference and capture-evaluation tests |
 
-Import the directory as a unit at the pinned revision in the authorized
-private checkout, retaining provenance and existing AGPL-3.0-only terms.
-Preserve the root license grant for these imported files and keep upstream
-dependency notices. The path has public Git history, and moving or removing
-it cannot revoke that history or its license grants. Use the independent
-subprocess and dataset interfaces for new integration. Distribution terms
-depend on the actual arrangement.
+## Evidence and remaining gates
 
-An archive from the simulator checkout gives the private maintainer only
-the pinned training files and their license.
+| Gate | Public evidence | Status |
+| --- | --- | --- |
+| Exact private source and import revision | Public source tree is reachable at `a9f27c07439d9c7625cf69e7d714edb1fdcd1b07`; no private import commit or source mapping is recorded. | Missing |
+| License and provenance for the import | Public source declares AGPL-3.0-only and the root license applies to the public tree. No confirmation for the private import or its provenance is recorded. | Partial; private confirmation missing |
+| Manifested checkpoint sidecar rejection | A public test covers a missing sidecar. The loader code also checks sidecar schema, filename, and digest, but no public tests exercise a mismatched filename or wrong digest. | Partial; two rejection cases missing |
+| Interrupted publication | The publisher stages files and creates the manifest link before the weights link. No public fault-injection tests cover interruption at each final-path publication boundary or prove weights are never left visible without their matching manifest. | Missing |
+| Orphan-safe retry | The code has a matching-orphan cleanup path. No public test proves retry removes only a recoverable orphan and never replaces an unrelated checkpoint. | Missing |
+| Same-target concurrency | The publisher takes a nonblocking file lock. No public concurrent-writer test proves serialization or failure before publication. | Missing |
+
+The M2 record reports six passing legacy Python tests and a local one-epoch
+train/evaluate smoke. That is historical public evidence for the then-run
+suite and basic I/O only; it is not evidence for the missing rejection,
+interruption, retry, or concurrency cases above. The implementation and
+current tests can be inspected in `training/atheblues_training/` and
+`training/tests/`.
+
+Until the missing evidence is supplied and the maintainer approves cleanup,
+retain `training/`, its existing public tests and dependencies. Keep the
+devcontainer and public CI model-free; they must not install or require
+PyTorch. Do not copy private weights, captures, geometry, controller policy,
+or credentials into this repository.
+
+## Public source checkout
+
+The public baseline is reachable directly; a source bundle is unnecessary.
+For checkout and simulator reproduction commands pinned to the current public
+main revision, see [RCJ27 simulator handoff](rcj27-handoff.md). The historical
+M1 training source pin remains useful for review:
 
 ```sh
-mkdir -p output
-git archive --format=tar --output=output/m1-training-source.tar \
-  a9f27c07439d9c7625cf69e7d714edb1fdcd1b07 LICENSE training
+git clone https://github.com/AtheBlues/simulator.git simulator-public
+git -C simulator-public checkout --detach a9f27c07439d9c7625cf69e7d714edb1fdcd1b07
+test "$(git -C simulator-public rev-parse HEAD)" = \
+  a9f27c07439d9c7625cf69e7d714edb1fdcd1b07
 ```
 
-Run the existing tests from the private checkout after import. `DATA` points
-to an absolute path to the v1 simulator fixture generated by the simulator
-quick start. Use CPython 3.11 and the public package pins.
+## Draft message to the RCJ27 manager
 
-Keep the public package until the private import passes the fresh train and
-evaluate smoke below and demonstrates that it preserves the checkpoint
-controls. Tests must show that a checkpoint declaring manifest schema 1 is
-rejected when its sidecar is missing, names different weights, or contains a
-wrong weights digest. Exercise interrupted publication at each final-path
-step: the weights must never become visible without their matching manifest,
-and a retry must handle any orphan safely without replacing an unrelated
-checkpoint. Also verify that concurrent runs targeting the same checkpoint
-are serialized or one fails before publication. A successful fresh-pair
-smoke alone does not establish these guarantees.
+**Draft only; not sent.**
 
-```sh
-python3.11 -m venv .venv
-.venv/bin/python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r training/requirements-cpu.txt
-export PYTHONPATH=training
-.venv/bin/python -m unittest discover -s training/tests -v
-mkdir -p output
-.venv/bin/python -m atheblues_training.train --dataset "$DATA" --epochs 1 --checkpoint output/migration.safetensors
-.venv/bin/python -m atheblues_training.evaluate --dataset "$DATA" --checkpoint output/migration.safetensors --overlay output/migration.png
-```
-
-The [M2 baseline verification](m2-verification.md) records the six passing
-legacy tests and the local one-epoch migration smoke. For the M1 training
-and frame replay recipe, see [M1 integration](m1-integration.md).
-The environment and Python smoke tests move with the imported package.
-Supply the tested private revision, dependency versions and test results
-back to the simulator maintainer. Keep private captures, geometry,
-credentials and weights in authorized storage. The neutral simulator client
-must also build and run with none of those inputs.
+> Hi Jack,
+>
+> The public simulator is pinned at `dea735f237197c00f1235909e436528d9acf4591`,
+> and the public training source is available at
+> `a9f27c07439d9c7625cf69e7d714edb1fdcd1b07`. We are keeping `training/` in
+> place until the private migration gates have independent evidence. Could you
+> provide a redacted report with the exact source and import commits, any
+> import changes, license/provenance confirmation, and test/tool versions?
+>
+> Please include separate pass/fail results for: rejection of a missing
+> sidecar, a sidecar naming different weights, and a wrong weights digest;
+> interruption at each publication boundary with no weights visible without
+> the matching manifest; retry of a matching orphan without replacing an
+> unrelated checkpoint; and two writers targeting the same path. A concise
+> redacted summary is enough; no weights, captures, geometry, controller
+> policy, or other private artifacts need to be transferred.
+>
+> Thanks.
