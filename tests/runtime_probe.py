@@ -321,8 +321,12 @@ class RuntimeClient:
         try:
             self._finish()
         except Exception as error:  # noqa: BLE001 - preserve an earlier protocol failure
-            if cleanup_error is None:
+            if isinstance(exc_value, ProbeFailure):
+                exc_value.args = (f"{exc_value}; shutdown: {error}",)
+            elif cleanup_error is None:
                 cleanup_error = error
+            else:
+                cleanup_error = ProtocolFailure(f"{cleanup_error}; shutdown: {error}")
         if exc_type is None and cleanup_error is not None:
             raise cleanup_error
         return False
