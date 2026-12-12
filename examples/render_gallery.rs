@@ -4,12 +4,12 @@ mod render;
 #[path = "../src/track.rs"]
 mod track;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use image::{GrayImage, Rgb, RgbImage};
 use render::{Camera, Domain, Pose, RenderVariation, Scene, overlay};
 use serde::Serialize;
 use std::{fs, hint::black_box, path::PathBuf, time::Instant};
-use track::{Course, Rules};
+use track::{Course, Kind, Rules};
 
 const ROWS: usize = 5;
 const VARIATION_SEEDS: [u64; ROWS - 1] = [1901, 1902, 1903, 1904];
@@ -32,6 +32,21 @@ struct GalleryRow {
     variation: RenderVariation,
 }
 
+#[derive(Serialize)]
+struct IntersectionMetadata {
+    description: &'static str,
+    course_schema: u32,
+    left_marker_center_m: [f64; 2],
+    right_marker_center_m: [f64; 2],
+    tile_size_m: f64,
+    line_width_m: f64,
+    marker_size_m: f64,
+    line_class_id: u8,
+    marker_class_id: u8,
+    intersection_arms: usize,
+    route_kinds: Vec<&'static str>,
+}
+
 fn blit(target: &mut RgbImage, source: &RgbImage, left: u32, top: u32) {
     for (x, y, pixel) in source.enumerate_pixels() {
         target.put_pixel(left + x, top + y, *pixel);
@@ -40,9 +55,77 @@ fn blit(target: &mut RgbImage, source: &RgbImage, left: u32, top: u32) {
 
 fn mask_rgb(mask: &GrayImage) -> RgbImage {
     RgbImage::from_fn(mask.width(), mask.height(), |x, y| {
-        let value = if mask.get_pixel(x, y)[0] == 1 { 255 } else { 0 };
-        Rgb([value; 3])
+        match mask.get_pixel(x, y)[0] {
+            1 => Rgb([255; 3]),
+            2 => Rgb([38, 172, 58]),
+            _ => Rgb([0; 3]),
+        }
     })
+}
+
+fn fixture_pose(course: &Course) -> Pose {
+    let approach = &course.route[0];
+    let size = course.rules.tile_m;
+    let p = approach.path(0.65, size);
+    let q = approach.path(0.66, size);
+    Pose {
+        xy_m: p,
+        heading_rad: (q[1] - p[1]).atan2(q[0] - p[0]),
+    }
+}
+
+fn write_intersection_gallery(out: &std::path::Path, camera: Camera) -> Result<()> {
+    let mut gallery = RgbImage::new(camera.width * 3, camera.height * 2);
+    let mut marker_centers = [[0.0; 2]; 2];
+
+    for (row, mirrored) in [false, true].into_iter().enumerate() {
+        let course = Course::mirrored_fixture(mirrored);
+        course.validate()?;
+        let intersection = &course.route[1];
+        ensure!(
+            intersection.kind == Kind::Intersection,
+            "fixture lost its intersection"
+        );
+        marker_centers[row] = intersection
+            .marker_center(&course.rules, 0.025)
+            .ok_or_else(|| anyhow::anyhow!("fixture has no direction marker"))?;
+        let scene = Scene::new(&course);
+        let (_, domain) = scene.sample(700 + row as u64);
+        let (rgb, labels) =
+            scene.render_labeled(camera, fixture_pose(&course), domain, 700 + row as u64);
+        let top = camera.height * row as u32;
+        blit(&mut gallery, &rgb, 0, top);
+        blit(&mut gallery, &mask_rgb(&labels), camera.width, top);
+        blit(&mut gallery, &overlay(&rgb, &labels), camera.width * 2, top);
+
+        let side = if mirrored { "right" } else { "left" };
+        rgb.save(out.join(format!("intersection-{side}-rgb.png")))?;
+        mask_rgb(&labels).save(out.join(format!("intersection-{side}-labels.png")))?;
+        overlay(&rgb, &labels).save(out.join(format!("intersection-{side}-overlay.png")))?;
+        scene
+            .overview()
+            .save(out.join(format!("intersection-{side}-overview.png")))?;
+    }
+
+    gallery.save(out.join("intersection-gallery.png"))?;
+    let metadata = IntersectionMetadata {
+        description: "Rendered flat left/right T-intersection fixtures; rows are left and mirrored right, columns are RGB, class mask (0 other, 1 line, 2 marker), and overlay.",
+        course_schema: 2,
+        left_marker_center_m: marker_centers[0],
+        right_marker_center_m: marker_centers[1],
+        tile_size_m: 0.30,
+        line_width_m: 0.015,
+        marker_size_m: 0.025,
+        line_class_id: 1,
+        marker_class_id: 2,
+        intersection_arms: 3,
+        route_kinds: vec!["straight", "intersection", "straight", "quadratic_corner"],
+    };
+    serde_json::to_writer_pretty(
+        fs::File::create(out.join("intersection-gallery.json"))?,
+        &metadata,
+    )?;
+    Ok(())
 }
 
 fn render_rate<F>(inputs: &[(Pose, Domain, RenderVariation, u64)], mut render: F) -> f64
@@ -110,6 +193,7 @@ fn main() -> Result<()> {
     }
     gallery.save(out.join("gallery.png"))?;
     scene.overview().save(out.join("course.png"))?;
+    write_intersection_gallery(&out, camera)?;
 
     let mut inputs = Vec::with_capacity(BENCHMARK_ITERATIONS);
     for index in 0..BENCHMARK_ITERATIONS {

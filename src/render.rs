@@ -7,6 +7,8 @@ use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+const INTERSECTION_MARKER_SIZE_M: f64 = 0.025;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Camera {
     pub width: u32,
@@ -243,6 +245,7 @@ impl RenderVariation {
 pub struct Scene<'a> {
     course: &'a Course,
     cells: HashMap<[i32; 2], Vec<(Point, Point)>>,
+    markers: Vec<Point>,
 }
 impl<'a> Scene<'a> {
     pub fn new(course: &'a Course) -> Self {
@@ -251,10 +254,19 @@ impl<'a> Scene<'a> {
             .iter()
             .map(|tile| (tile.cell, tile.segments(course.rules.tile_m)))
             .collect();
-        Self { course, cells }
+        let markers = course
+            .route
+            .iter()
+            .filter_map(|tile| tile.marker_center(&course.rules, INTERSECTION_MARKER_SIZE_M))
+            .collect();
+        Self {
+            course,
+            cells,
+            markers,
+        }
     }
 
-    fn surface(&self, point: Point) -> (bool, bool) {
+    pub(crate) fn surface(&self, point: Point) -> (bool, bool) {
         let size = self.course.rules.tile_m;
         let cell = point.map(|v| (v / size).floor() as i32);
         let Some(segments) = self.cells.get(&cell) else {
@@ -270,6 +282,13 @@ impl<'a> Scene<'a> {
         (true, line)
     }
 
+    fn marker_surface(&self, point: Point) -> bool {
+        let half = INTERSECTION_MARKER_SIZE_M * 0.5;
+        self.markers.iter().any(|center| {
+            (point[0] - center[0]).abs() <= half && (point[1] - center[1]).abs() <= half
+        })
+    }
+
     pub fn overview(&self) -> RgbImage {
         let pixels = 24;
         let side = self.course.grid as u32 * pixels;
@@ -277,7 +296,9 @@ impl<'a> Scene<'a> {
             let p =
                 [x, y].map(|v| (f64::from(v) + 0.5) / f64::from(pixels) * self.course.rules.tile_m);
             let (tile, line) = self.surface(p);
-            Rgb(if line {
+            Rgb(if self.marker_surface(p) {
+                [38, 172, 58]
+            } else if line {
                 [22, 22, 22]
             } else if tile && (x % pixels == 0 || y % pixels == 0) {
                 [95, 140, 165]
@@ -326,18 +347,19 @@ impl<'a> Scene<'a> {
         let mut mask = GrayImage::new(camera.width, camera.height);
         let project = camera.ground_projection(pose);
         let rgb = RgbImage::from_fn(camera.width, camera.height, |x, y| {
-            let (tile, line, texture) =
+            let (tile, line, marker, texture) =
                 if let Some(p) = project(f64::from(x) + 0.5, f64::from(y) + 0.5) {
                     let (tile, line) = self.surface(p);
                     (
                         tile,
                         line,
+                        self.marker_surface(p),
                         (p[0] * 221.0).sin() * (p[1] * 157.0).cos() * 4.0,
                     )
                 } else {
-                    (false, false, 0.0)
+                    (false, false, false, 0.0)
                 };
-            mask.put_pixel(x, y, Luma([u8::from(line)]));
+            mask.put_pixel(x, y, Luma([u8::from(line && !marker)]));
             let base = if line {
                 domain.ink
             } else if tile {
@@ -351,13 +373,49 @@ impl<'a> Scene<'a> {
                 1.0
             };
             let noise = rng.random_range(-1.0..1.0) * domain.noise;
-            Rgb(domain.tint.map(|t| {
-                (base * t * domain.exposure * shadow + noise)
-                    .round()
-                    .clamp(0.0, 255.0) as u8
-            }))
+            if marker {
+                let marker_color = [38.0, 172.0, 58.0];
+                Rgb(std::array::from_fn(|channel| {
+                    (marker_color[channel] * domain.tint[channel] * domain.exposure * shadow
+                        + noise)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                }))
+            } else {
+                Rgb(domain.tint.map(|t| {
+                    (base * t * domain.exposure * shadow + noise)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                }))
+            }
         });
         (rgb, mask)
+    }
+
+    /// Render RGB and an additional semantic mask with stable IDs: 0 is all
+    /// other pixels, 1 is the visible black line and 2 is a green marker.
+    /// The existing `render` API continues to return its binary 0/1 line mask.
+    #[allow(dead_code)] // Used by the gallery now and fixture consumers after integration.
+    pub fn render_labeled(
+        &self,
+        camera: Camera,
+        pose: Pose,
+        domain: Domain,
+        seed: u64,
+    ) -> (RgbImage, GrayImage) {
+        let (rgb, line_mask) = self.render(camera, pose, domain, seed);
+        let mut labels = line_mask.clone();
+        let project = camera.ground_projection(pose);
+        for y in 0..camera.height {
+            for x in 0..camera.width {
+                if project(f64::from(x) + 0.5, f64::from(y) + 0.5)
+                    .is_some_and(|point| self.marker_surface(point))
+                {
+                    labels.put_pixel(x, y, Luma([2]));
+                }
+            }
+        }
+        (rgb, labels)
     }
 
     /// Render with explicit deterministic camera and photometric variation.
@@ -448,6 +506,8 @@ pub fn overlay(rgb: &RgbImage, mask: &GrayImage) -> RgbImage {
         let p = *rgb.get_pixel(x, y);
         if mask.get_pixel(x, y)[0] == 1 {
             Rgb([p[0] / 2, p[1] / 2 + 127, p[2] / 2])
+        } else if mask.get_pixel(x, y)[0] == 2 {
+            Rgb([p[0] / 3, p[1] / 2 + 80, p[2] / 3])
         } else {
             p
         }
@@ -457,7 +517,7 @@ pub fn overlay(rgb: &RgbImage, mask: &GrayImage) -> RgbImage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::track::Rules;
+    use crate::track::{Kind, Rules};
 
     fn fnv1a(bytes: &[u8]) -> u64 {
         bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -607,5 +667,147 @@ mod tests {
         assert_ne!(varied_rgb, base_rgb);
         assert_eq!(varied_mask, base_mask);
         assert!(varied_mask.pixels().all(|pixel| pixel[0] <= 1));
+    }
+
+    #[test]
+    fn mirrored_intersections_render_markers_with_aligned_semantic_classes() {
+        let camera = Camera {
+            width: 200,
+            height: 160,
+            fx: 60.0,
+            fy: 60.0,
+            cx: 100.0,
+            cy: 80.0,
+            height_m: 0.3,
+            pitch_deg: 90.0,
+            yaw_deg: 0.0,
+            roll_deg: 0.0,
+            forward_m: 0.0,
+            right_m: 0.0,
+        };
+        camera.validate().unwrap();
+        let domain = Domain {
+            floor: 230.0,
+            ink: 10.0,
+            exposure: 1.0,
+            tint: [1.0; 3],
+            noise: 0.0,
+            shadow: 1.0,
+        };
+
+        for mirrored in [false, true] {
+            let course = Course::mirrored_fixture(mirrored);
+            let intersection = &course.route[1];
+            assert_eq!(intersection.kind, Kind::Intersection);
+            let marker = intersection
+                .marker_center(&course.rules, INTERSECTION_MARKER_SIZE_M)
+                .unwrap();
+            let scene = Scene::new(&course);
+            let pose = Pose {
+                xy_m: marker,
+                heading_rad: 0.0,
+            };
+            let (rgb, semantic) = scene.render_labeled(camera, pose, domain, 7);
+            let (_, binary) = scene.render(camera, pose, domain, 7);
+
+            assert_eq!(semantic.get_pixel(99, 79)[0], 2);
+            assert_eq!(binary.get_pixel(99, 79)[0], 0);
+            assert!(semantic.pixels().any(|pixel| pixel[0] == 1));
+            assert!(semantic.pixels().any(|pixel| pixel[0] == 2));
+            assert!(semantic.pixels().all(|pixel| pixel[0] <= 2));
+            for (rgb_pixel, label) in rgb.pixels().zip(semantic.pixels()) {
+                if label[0] == 2 {
+                    assert!(rgb_pixel[1] > rgb_pixel[0]);
+                }
+            }
+            for y in 0..camera.height {
+                for x in 0..camera.width {
+                    if binary.get_pixel(x, y)[0] == 1 {
+                        assert_eq!(semantic.get_pixel(x, y)[0], 1);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn marker_pixels_are_excluded_from_binary_mask_when_covering_a_line() {
+        let course = Course {
+            schema: 2,
+            seed: 1,
+            rules: crate::track::Rules {
+                id: "small-scale-test".into(),
+                tile_m: 0.05,
+                line_m: 0.009,
+                source: "test".into(),
+            },
+            grid: 4,
+            route: vec![
+                crate::track::Tile {
+                    cell: [2, 0],
+                    kind: Kind::Straight,
+                    rotation: 1,
+                    entry: 1,
+                    exit: 3,
+                    gap_m: 0.0,
+                },
+                crate::track::Tile {
+                    cell: [1, 0],
+                    kind: Kind::Corner,
+                    rotation: 1,
+                    entry: 1,
+                    exit: 2,
+                    gap_m: 0.0,
+                },
+                crate::track::Tile {
+                    cell: [1, 1],
+                    kind: Kind::Intersection,
+                    rotation: 2,
+                    entry: 0,
+                    exit: 1,
+                    gap_m: 0.0,
+                },
+                crate::track::Tile {
+                    cell: [2, 1],
+                    kind: Kind::Straight,
+                    rotation: 3,
+                    entry: 3,
+                    exit: 1,
+                    gap_m: 0.0,
+                },
+            ],
+        };
+        course.validate().unwrap();
+        let camera = Camera {
+            width: 200,
+            height: 160,
+            fx: 60.0,
+            fy: 60.0,
+            cx: 100.0,
+            cy: 80.0,
+            height_m: 0.3,
+            pitch_deg: 90.0,
+            yaw_deg: 0.0,
+            roll_deg: 0.0,
+            forward_m: 0.0,
+            right_m: 0.0,
+        };
+        let scene = Scene::new(&course);
+        let pose = Pose {
+            xy_m: [0.07702, 0.0505],
+            heading_rad: 0.0,
+        };
+        let domain = Domain {
+            floor: 230.0,
+            ink: 10.0,
+            exposure: 1.0,
+            tint: [1.0; 3],
+            noise: 0.0,
+            shadow: 1.0,
+        };
+        let (_, binary) = scene.render(camera, pose, domain, 7);
+        let (_, labeled) = scene.render_labeled(camera, pose, domain, 7);
+        assert_eq!(binary.get_pixel(99, 79)[0], 0);
+        assert_eq!(labeled.get_pixel(99, 79)[0], 2);
     }
 }

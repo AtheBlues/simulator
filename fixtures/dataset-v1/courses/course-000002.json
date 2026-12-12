@@ -1,0 +1,145 @@
+{
+  "schema": 1,
+  "seed": 44,
+  "rules": {
+    "id": "rcj-2027-flat-v1",
+    "tile_m": 0.3,
+    "line_m": 0.015,
+    "source": "https://junior.robocup.org/wp-content/uploads/2026/11/RCJRescueLine2027-final.pdf"
+  },
+  "grid": 8,
+  "route": [
+    {
+      "cell": [
+        5,
+        7
+      ],
+      "kind": "straight",
+      "rotation": 2,
+      "entry": 2,
+      "exit": 0,
+      "gap_m": 0.0
+    },
+    {
+      "cell": [
+        5,
+        6
+      ],
+      "kind": "straight",
+      "rotation": 2,
+      "entry": 2,
+      "exit": 0,
+      "gap_m": 0.0
+    },
+    {
+      "cell": [
+        5,
+        5
+      ],
+      "kind": "straight",
+      "rotation": 2,
+      "entry": 2,
+      "exit": 0,
+      "gap_m": 0.0
+    },
+    {
+      "cell": [
+        5,
+        4
+      ],
+      "kind": "straight",
+      "rotation": 2,
+      "entry": 2,
+      "exit": 0,
+      "gap_m": 0.075
+    },
+    {
+      "cell": [
+        5,
+        3
+      ],
+      "kind": "corner",
+      "rotation": 1,
+      "entry": 2,
+      "exit": 1,
+      "gap_m": 0.0
+    },
+    {
+      "cell": [
+        6,
+        3
+      ],
+      "kind": "straight",
+      "rotation": 3,
+      "entry": 3,
+      "exit": 1,
+      "gap_m": 0.0
+    },
+    {
+      "cell": [
+        7,
+        3
+      ],
+      "kind": "corner",
+      "rotation": 3,
+      "entry": 3,
+      "exit": 0,
+      "gap_m": 0.0
+    },
+    {
+      "cell": [
+        7,
+        2
+      ],
+      "kind": "straight",
+      "rotation": 2,
+      "entry": 2,
+      "exit": 0,
+      "gap_m": 0.0
+    },
+    {
+      "cell": [
+        7,
+        1
+      ],
+      "kind": "straight",
+      "rotation": 2,
+      "entry": 2,
+      "exit": 0,
+      "gap_m": 0.0
+    },
+    {
+      "cell": [
+        7,
+        0
+      ],
+      "kind": "corner",
+      "rotation": 2,
+      "entry": 2,
+      "exit": 3,
+      "gap_m": 0.0
+    },
+    {
+      "cell": [
+        6,
+        0
+      ],
+      "kind": "corner",
+      "rotation": 1,
+      "entry": 1,
+      "exit": 2,
+      "gap_m": 0.0
+    },
+    {
+      "cell": [
+        6,
+        1
+      ],
+      "kind": "straight",
+      "rotation": 0,
+      "entry": 0,
+      "exit": 2,
+      "gap_m": 0.0
+    }
+  ]
+}

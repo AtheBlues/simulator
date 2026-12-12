@@ -1,6 +1,8 @@
 # Training and inference
 
-Use the README commands to generate and validate a synthetic dataset before training. The CPU environment uses the pinned Linux wheel set in `training/requirements-cpu.txt`. Training defaults to a one-thread CPU budget and zero loader workers; optional CUDA requires a compatible PyTorch build.
+> Deprecated pending the [RCJ27 training migration](training-migration.md).
+
+Use the README commands to generate and validate a synthetic dataset before training. Create the CPU environment from the repository root, then run the commands in this guide from the repository's `training/` directory. The CPU environment uses the pinned Linux wheel set in `training/requirements-cpu.txt`. Training defaults to a one-thread CPU budget and zero loader workers; optional CUDA requires a compatible PyTorch build.
 
 The loader letterboxes RGB images to 128 by 96 by default. RGB uses bilinear sampling and scales to [0, 1]. Masks use nearest-neighbour sampling and retain integer values. Letterbox pixels use 255 and are ignored by loss and metrics. The paired horizontal flip applies during standard training. Batches contain float32 RGB in B×3×H×W and long labels in B×H×W. The model emits two logits per pixel. Cross-entropy weights background 1 and foreground 5.
 
@@ -10,11 +12,11 @@ Training uses the supplied seed for model initialization, batch shuffling, and a
 
 ```sh
 ../.venv/bin/python -m atheblues_training.train \
-  --dataset ../output/demo \
+  --dataset ../output/quickstart/dataset \
   --epochs 12 --seed 42 --workers 0 \
   --checkpoint ../output/line-model.safetensors
 ../.venv/bin/python -m atheblues_training.evaluate \
-  --dataset ../output/demo \
+  --dataset ../output/quickstart/dataset \
   --checkpoint ../output/line-model.safetensors
 ```
 
@@ -36,17 +38,17 @@ The CLI accepts one image or a directory of frames. Directory entries are proces
   --output ../output/frame-masks
 ```
 
-For video, extract a deterministic set of numbered frames first (for example with `ffmpeg -i capture.mp4 output/frames/frame-%06d.png`), then pass that directory. The Python API loads once and caches the model for persistent frame loops:
+For video, extract a deterministic set of numbered frames first (for example with `ffmpeg -i capture.mp4 ../output/frames/frame-%06d.png`), then pass that directory. The Python API loads once and caches the model for persistent frame loops:
 
 ```python
 from PIL import Image
 from atheblues_training.inference import load_predictor
 
-predict = load_predictor("output/line-model.safetensors", device="cpu")
-with Image.open("output/camera-frame.jpg") as frame:
+predict = load_predictor("../output/line-model.safetensors", device="cpu")
+with Image.open("../output/camera-frame.jpg") as frame:
     rgb = frame.convert("RGB")
     mask, confidence = predict.predict_with_confidence(rgb)
-    mask.save("output/camera-frame-mask.png")
+    mask.save("../output/camera-frame-mask.png")
 ```
 
 `load_predictor(checkpoint, device="cpu")` returns a callable that accepts a PIL RGB image and returns a same-size PIL `L` mask with IDs 0/1. Its `predict_with_confidence(image)` method returns that mask and a finite scalar in [0, 1], computed as mean maximum softmax probability over the unpadded image area. This score is not calibrated as a probability of navigation success. Inference uses the same RGB fill, bilinear resize, scale rounding, centering, and normalization as training.

@@ -1,6 +1,6 @@
 # Roadmap
 
-- M0 implemented locally. Generate and validate flat courses, export PNG/JSONL data, and train and evaluate line segmentation on CPU.
-- M1 local. Reproduce the [synthetic training and closed-loop demo](docs/m1-integration.md) with randomized camera and lighting, classical and learned perception, and deterministic replay. The camera and effective drive width are editable in the [provisional robot profile](configs/robot/provisional.toml).
-- M2 planned. Verify raw capture on the selected camera, measure the chassis and camera mount, evaluate on separate real layouts and capture sessions, and benchmark on the onboard CPU. Add calibrated height, ramps, obstacles and occlusion after validating the flat-floor loop.
-- M3 research. Evaluate reusable scenario interfaces, other sensors and reproducible reinforcement-learning environments once the perception contract is stable.
+- M0 established the flat course generator, perspective RGB and masks, and grouped datasets.
+- M1 added camera and lighting variation, camera-driven navigation and reproducible replay. The model experiments remain documented in the [M1 report](docs/m1-integration.md).
+- M2 adds the independent [dataset and runtime contracts](docs/contracts/README.md), configurable drive and reflectance, and mirrored planar intersections. The [training migration](docs/training-migration.md) tracks the private handoff.
+- Future work includes calibrated chassis and camera measurements, richer terrain and obstacle geometry, real-capture validation across layouts and sessions, and optional external environment adapters.

@@ -3,6 +3,7 @@ mod dataset;
 mod navigation;
 mod render;
 mod robot;
+mod runtime;
 mod track;
 
 use anyhow::Result;
@@ -43,13 +44,27 @@ impl TrackArgs {
     }
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Turn {
+    Left,
+    Right,
+}
+
 #[derive(Subcommand)]
 enum Command {
+    Runtime(runtime::Args),
     Simulate(navigation::SimulateArgs),
     Replay(navigation::ReplayArgs),
     Generate {
         #[command(flatten)]
         track: TrackArgs,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Write a mirrored flat intersection fixture as a course file.
+    Fixture {
+        #[arg(long, value_enum)]
+        turn: Turn,
         #[arg(long)]
         out: PathBuf,
     },
@@ -114,10 +129,17 @@ fn parent(path: &Path) -> Result<()> {
 }
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::Runtime(args) => runtime::run(args),
         Command::Simulate(args) => navigation::simulate(args),
         Command::Replay(args) => navigation::replay(args),
         Command::Generate { track, out } => {
             let course = Course::generate(track.seed, track.length, track.grid, track.rules()?)?;
+            parent(&out)?;
+            write(&out, &course)
+        }
+        Command::Fixture { turn, out } => {
+            let course = Course::mirrored_fixture(matches!(turn, Turn::Right));
+            course.validate()?;
             parent(&out)?;
             write(&out, &course)
         }

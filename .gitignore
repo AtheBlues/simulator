@@ -5,3 +5,10 @@ __pycache__/
 *.safetensors
 *.safetensors.manifest.json
 *.safetensors.lock
+*.onnx
+*.pt
+*.pth
+*.ckpt
+.env
+.env.*
+!.env.example

@@ -1,43 +1,90 @@
-# AtheBlues vision simulator
+# AtheBlues Simulator
 
-AtheBlues is building this tool for RoboCupJunior Rescue Line perception experiments. The project is intended for open source after team review. The local M0 implementation generates square-tile courses, renders a robot camera view and pixel labels, exports grouped datasets, and trains a small PyTorch segmentation model on CPU.
+A deterministic simulator for autonomous robotics projects. Generate a flat
+world, render RGB observations and aligned labels with configurable camera
+calibration, export grouped datasets, or run a controller against a local
+simulation. Rescue Line is one scenario profile. The public simulator needs
+Rust and no private model, calibration or controller.
 
 ## Quick start
 
-From the repository root, with Rust, Python 3.11 and uv installed:
+From the repository root with Rust 1.98.1 and Python 3.11 for the optional
+reader and controller examples. Use a fresh path for each run.
 
 ```sh
-cargo run --locked -- generate --seed 42 --out output/course.json
-cargo run --locked -- render --course output/course.json --out output/preview
-cargo run --locked --release -- dataset --seed 42 --samples 120 --out output/demo
-cargo run --locked --release -- validate --dataset output/demo
-
-uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python --extra-index-url https://download.pytorch.org/whl/cpu -r training/requirements-cpu.txt
-cd training
-../.venv/bin/python -m atheblues_training.train --dataset ../output/demo --epochs 2 --checkpoint ../output/demo.safetensors
-../.venv/bin/python -m atheblues_training.evaluate --dataset ../output/demo --checkpoint ../output/demo.safetensors --overlay ../output/prediction.png
+ATHEBLUES_GENERATOR_COMMIT="$(git rev-parse HEAD)" cargo build --locked --release
+sim=target/release/atheblues-simulator
+out=output/quickstart
+"$sim" generate --seed 42 --out "$out/course.json"
+"$sim" render --course "$out/course.json" --out "$out/preview"
+"$sim" dataset --seed 42 --samples 24 --workers 2 --out "$out/dataset"
+"$sim" validate --dataset "$out/dataset"
+"$sim" simulate --out "$out/drive" --frames
+"$sim" replay --input "$out/drive/straight-gap/frames" --out "$out/replay.jsonl"
 ```
+
+Run the public subprocess and model-neutral dataset reader.
+
+```sh
+python3 examples/runtime_client.py --simulator "$sim" --record "$out/runtime"
+python3 examples/runtime_client.py --simulator "$sim" --replay "$out/runtime"
+python3 -m venv "$out/reader-venv"
+"$out/reader-venv/bin/python" -m pip install Pillow==11.3.0
+"$out/reader-venv/bin/python" examples/read_dataset.py "$out/dataset" --limit 3
+```
+
+Generate either mirrored intersection or use the alternate rule profile.
+
+```sh
+"$sim" fixture --turn left --out "$out/left.json"
+"$sim" fixture --turn right --out "$out/right.json"
+python3 examples/runtime_client.py --simulator "$sim" --course "$out/left.json"
+"$sim" generate --rules configs/rules/generic-flat-v1.json --out "$out/generic.json"
+```
+
+Open the PNG previews for the top-down layout, camera RGB and pixel label
+overlay. The dataset contains relative RGB8 and L8 PNG paths in
+`samples.jsonl`, with 0 for background and 1 for the visible black line.
+`simulate` runs the built-in RGB perception demo and a separately scored
+route oracle. Recorded camera frames support offline replay of the
+observation-driven run.
+
+Keep generated data under ignored `output/` or outside the checkout.
+The M1 export measured about 120 kB per PNG pair. Budget around 1.2 GB for
+10,000 frames plus metadata and previews, then check available space.
+Remove individual generated run directories after reviewing or saving the
+artifacts you need.
 
 ## Dev container
 
-Open this repository in VS Code and choose **Dev Containers: Reopen in Container**. Rust 1.98.1 and Python 3.11 match CI. The image includes Bun, Node.js and `uv`. First setup installs the CPU training dependencies and the Codex, Claude Code and Mistral Vibe CLIs. It downloads the PyTorch CPU wheel, so it can take several minutes.
+Use **Dev Containers: Reopen in Container** for the pinned Rust and Python
+tools. The container also provides Bun, Node.js and `uv`. Run
+`bash .devcontainer/setup.sh` if you want the optional development agent
+CLIs. The simulator CI builds, tests and validates a synthetic dataset
+with no PyTorch installation.
 
-The commands from the quick start work from the repository root inside the container. Start the agent CLIs with `codex`, `claude` or `vibe` and complete their account sign-in inside the container when prompted. Keep API keys and other credentials out of the repository.
+## Optional legacy training environment
 
-Use fresh output paths when repeating these commands. Open the PNG files under `output/preview` for the tile overview, camera RGB, and overlay. Raw masks have values 0 and 1. The overlay marks foreground in green for inspection.
+The retained M1 training recipes use a separate CPU environment. From the
+repository root, create it before following the [training](docs/training.md)
+or [M1 integration](docs/m1-integration.md) recipes. Run the training recipe
+from `training/`; its dataset path refers to the quick-start output above. Run
+the M1 integration recipe from the repository root.
 
-`src/track.rs` generates and validates the course. `src/render.rs` projects each pixel onto a flat floor with configurable camera intrinsics and extrinsics. `src/dataset.rs` writes PNG pairs and JSON metadata. The Python loader preserves the pair through resizing and augmentation. Use `--help` for CLI flags.
+```sh
+python3.11 -m venv .venv
+.venv/bin/python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r training/requirements-cpu.txt
+```
 
-The 2027 profile borrows dimensions from the international rules. The modeled scenes cover straight lines, turns, explicit gaps and short junction spurs on flat tiles. Full competition geometry, calibrated cameras, ramps, obstacles, lens distortion and evaluation on real camera data remain future work.
+## Interfaces and scope
 
-The [M1 demo](docs/m1-integration.md) trains a perception model and runs a headless fixed-tick line follower from rendered RGB. The [provisional TOML profile](configs/robot/provisional.toml) sets the simulated camera and track width. Use `--render-profile varied-v1` for repeatable camera and appearance variation.
-
-- [Dataset format](docs/dataset-format.md)
+- [Public contracts](docs/contracts/README.md)
+- [RCJ27 handoff](docs/rcj27-handoff.md) and [M2 verification](docs/m2-verification.md)
+- [Dataset format and coordinates](docs/dataset-format.md)
 - [Rules and geometry](docs/rules-and-geometry.md)
-- [Training](docs/training.md)
-- [Sim-to-real plan](docs/sim-to-real.md)
-- [Architecture decision](docs/decisions/0001-cpu-and-files.md)
-- [Roadmap](ROADMAP.md)
-- [Contributing](CONTRIBUTING.md)
-- [AGPL-3.0-only](LICENSE) and [dependency and artifact licensing](docs/licensing.md)
+- [Sim-to-real evaluation](docs/sim-to-real.md)
+- [M1 verification](docs/m1-integration.md)
+- [Deprecated training migration](docs/training-migration.md)
+- [Roadmap](ROADMAP.md) and [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md)
+- [AGPL-3.0-only](LICENSE) and [Dependency and artifact licensing](docs/licensing.md)

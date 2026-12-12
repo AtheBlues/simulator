@@ -1,0 +1,6 @@
+{
+  "id": "generic-flat-v1",
+  "tile_m": 0.4,
+  "line_m": 0.02,
+  "source": "Simulator example profile for generic flat line-following layouts"
+}
