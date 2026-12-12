@@ -4,7 +4,8 @@ use crate::{
     dataset::RenderProfile,
     render::Scene,
     robot::{RobotProfile, valid_track},
-    track::{Course, Kind, Point, Rules, Tile},
+    route::{Route, delta},
+    track::{Course, Kind, Rules, Tile},
 };
 use anyhow::{Context, ensure};
 use clap::Args;
@@ -180,121 +181,16 @@ struct Report {
     cases: Vec<CaseReport>,
 }
 
-struct PathSample {
-    point: Point,
-    distance: f64,
-}
-
-struct Route {
-    samples: Vec<PathSample>,
-    progress: f64,
-}
-
-impl Route {
-    fn new(course: &Course) -> Self {
-        let size = course.rules.tile_m;
-        let mut samples = vec![PathSample {
-            point: course.route[0].path(0.0, size),
-            distance: 0.0,
-        }];
-        for tile in &course.route {
-            for i in 1..=64 {
-                let point = tile.path(f64::from(i) / 64.0, size);
-                let last = samples.last().unwrap();
-                samples.push(PathSample {
-                    point,
-                    distance: last.distance + norm(delta(point, last.point)),
-                });
-            }
-        }
-        Self {
-            samples,
-            progress: 0.0,
-        }
-    }
-
-    fn length(&self) -> f64 {
-        self.samples.last().unwrap().distance
-    }
-
-    fn initialize(&mut self, position: Point) -> f64 {
-        // Spawn is defined on the first tile. Project over that tile only so
-        // a nearby later section cannot move the cursor forward at startup.
-        let mut best = (f64::INFINITY, self.progress);
-        for pair in self.samples[..=64].windows(2) {
-            let [a, b] = pair else { unreachable!() };
-            let segment = delta(b.point, a.point);
-            let relative = delta(position, a.point);
-            let t = (dot(segment, relative) / dot(segment, segment)).clamp(0.0, 1.0);
-            let error = norm(std::array::from_fn(|i| relative[i] - t * segment[i]));
-            if error < best.0 {
-                best = (error, a.distance + t * (b.distance - a.distance));
-            }
-        }
-        if best.0 <= 0.06 {
-            self.progress = best.1;
-        }
-        best.0
-    }
-
-    fn measure(&mut self, position: Point) -> f64 {
-        // Restrict projection to neighboring route segments so a nearby parallel
-        // or folded section cannot jump the completion cursor.
-        let start = self
-            .samples
-            .partition_point(|p| p.distance < self.progress - 0.12);
-        let end = self
-            .samples
-            .partition_point(|p| p.distance <= self.progress + 0.09);
-        let mut best = (f64::INFINITY, self.progress);
-        for pair in self.samples[start.saturating_sub(1)..end].windows(2) {
-            let [a, b] = pair else { unreachable!() };
-            let segment = delta(b.point, a.point);
-            let relative = delta(position, a.point);
-            let t = (dot(segment, relative) / dot(segment, segment)).clamp(0.0, 1.0);
-            let error = norm(std::array::from_fn(|i| relative[i] - t * segment[i]));
-            if error < best.0 {
-                best = (error, a.distance + t * (b.distance - a.distance));
-            }
-        }
-        // Freeze progress during a departure so a path off the course cannot
-        // accumulate traversal credit.
-        if best.0 <= 0.06 {
-            self.progress = self.progress.max(best.1);
-        }
-        best.0
-    }
-
-    fn finished(&self, cross_track: f64) -> bool {
-        self.progress >= self.length() - 0.045 && cross_track <= 0.045
-    }
-
-    fn oracle_target(&self, pose: Pose) -> Option<Observation> {
-        let index = self
-            .samples
-            .partition_point(|p| p.distance < self.progress + 0.135);
-        let point = self.samples[index.min(self.samples.len() - 1)].point;
-        let [dx, dy] = delta(point, pose.xy_m);
-        let (sin, cos) = pose.heading_rad.sin_cos();
-        let forward_m = dx * cos + dy * sin;
-        (forward_m > 0.0).then_some(Observation {
-            forward_m,
-            right_m: -dx * sin + dy * cos,
-            confidence: 1.0,
-        })
-    }
-}
-
-fn delta(a: Point, b: Point) -> Point {
-    [a[0] - b[0], a[1] - b[1]]
-}
-
-fn dot(a: Point, b: Point) -> f64 {
-    a[0] * b[0] + a[1] * b[1]
-}
-
-fn norm(p: Point) -> f64 {
-    p[0].hypot(p[1])
+fn oracle_target(route: &Route, pose: Pose) -> Option<Observation> {
+    let point = route.lookahead(0.135);
+    let [dx, dy] = delta(point, pose.xy_m);
+    let (sin, cos) = pose.heading_rad.sin_cos();
+    let forward_m = dx * cos + dy * sin;
+    (forward_m > 0.0).then_some(Observation {
+        forward_m,
+        right_m: -dx * sin + dy * cos,
+        confidence: 1.0,
+    })
 }
 
 fn append(writer: &mut impl Write, value: &impl Serialize) -> Result<()> {
@@ -384,7 +280,7 @@ fn run(
             }
             backend.observe(&rgb)?
         } else {
-            route.oracle_target(pose)
+            oracle_target(&route, pose)
         };
         let step = Step::new(tick, observation, &mut controller);
         metrics.steps += 1;
@@ -716,11 +612,11 @@ mod tests {
 
         route.measure(start);
         assert_eq!(route.progress, 0.0);
-        assert!(route.oracle_target(pose).is_none());
+        assert!(oracle_target(&route, pose).is_none());
 
         route.initialize(start);
         assert!((route.progress - 0.30).abs() < 1e-9);
-        assert!(route.oracle_target(pose).is_some());
+        assert!(oracle_target(&route, pose).is_some());
     }
 
     #[test]

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[path = "runtime_faults.rs"]
+mod faults;
+
 use crate::{
     render::{Camera, Domain, Pose, Scene},
     track::{Course, Point, Rules},
@@ -32,6 +35,12 @@ pub struct Args {
     /// Write evaluator-only true state to a fresh JSONL file.
     #[arg(long)]
     evaluator_out: Option<PathBuf>,
+    /// Enable trusted route metrics in the evaluator log.
+    #[arg(long, requires = "evaluator_out")]
+    evaluate_route: bool,
+    /// Use runtime v2 with a versioned simulator fault profile.
+    #[arg(long)]
+    fault_profile: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -205,15 +214,16 @@ impl Motion {
         dt: f64,
         travel_scale: [f64; 2],
         edge: f64,
+        lag_s: [f64; 2],
     ) {
-        let response = if drive.lag_s == 0.0 {
-            1.0
-        } else {
-            -(-dt / drive.lag_s).exp_m1()
-        };
         let max_change = drive.max_wheel_accel_m_s2 * dt;
         let targets = drive.targets(command);
-        for (rate, target) in self.wheel_m_s.iter_mut().zip(targets) {
+        for ((rate, target), lag) in self.wheel_m_s.iter_mut().zip(targets).zip(lag_s) {
+            let response = if lag == 0.0 {
+                1.0
+            } else {
+                -(-dt / lag).exp_m1()
+            };
             *rate += ((target - *rate) * response).clamp(-max_change, max_change);
         }
         let [left, right] = std::array::from_fn(|i| self.wheel_m_s[i] * travel_scale[i]);
@@ -275,6 +285,8 @@ struct Episode {
     seed: u64,
     frame_id: u64,
     time_us: u64,
+    faults: Option<faults::Profile>,
+    camera_history: faults::CameraHistory,
 }
 
 impl Episode {
@@ -284,6 +296,7 @@ impl Episode {
         drive: Drive,
         camera: Option<Value>,
         sensors: Sensors,
+        faults: Option<faults::Profile>,
     ) -> Result<Self> {
         drive.validate()?;
         sensors.validate()?;
@@ -297,7 +310,7 @@ impl Episode {
             heading_rad: (ahead[1] - xy_m[1]).atan2(ahead[0] - xy_m[0]),
         };
         let (_, domain) = Scene::new(&course).sample(seed);
-        Ok(Self {
+        let mut episode = Self {
             course,
             camera,
             sensors,
@@ -310,7 +323,11 @@ impl Episode {
             },
             frame_id: 0,
             time_us: 0,
-        })
+            faults,
+            camera_history: faults::CameraHistory::default(),
+        };
+        episode.record_capture();
+        Ok(episode)
     }
 
     fn step(&mut self, command: Command, dt_s: f64) -> Result<()> {
@@ -329,8 +346,11 @@ impl Episode {
             "episode clock limit reached; reset required"
         );
         let mut rng = self.rng(0x736c_6970);
-        let travel_scale =
-            std::array::from_fn(|_| 1.0 - rng.random::<f64>() * self.drive.slip_fraction);
+        let profile = self.faults.unwrap_or_default();
+        let slip = profile
+            .wheel_slip_fraction
+            .unwrap_or([self.drive.slip_fraction; 2]);
+        let travel_scale = slip.map(|fraction| 1.0 - rng.random::<f64>() * fraction);
         let edge = f64::from(self.course.grid) * self.course.rules.tile_m;
         self.motion.advance(
             self.drive,
@@ -338,16 +358,34 @@ impl Episode {
             us.round() / 1_000_000.0,
             travel_scale,
             edge,
+            profile.wheel_lag_s.unwrap_or([self.drive.lag_s; 2]),
         );
         self.time_us = time_us;
         self.frame_id += 1;
+        self.record_capture();
         Ok(())
     }
 
+    fn record_capture(&mut self) {
+        if let Some(profile) = self.faults {
+            self.camera_history.push(self.capture(), profile);
+        }
+    }
+
+    fn capture(&self) -> faults::Capture {
+        faults::Capture {
+            frame_id: self.frame_id,
+            time_us: self.time_us,
+            pose: self.motion.pose,
+        }
+    }
+
     fn rng(&self, stream: u64) -> ChaCha8Rng {
-        ChaCha8Rng::seed_from_u64(
-            self.seed ^ self.frame_id.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ stream,
-        )
+        self.frame_rng(self.frame_id, stream)
+    }
+
+    fn frame_rng(&self, frame_id: u64, stream: u64) -> ChaCha8Rng {
+        ChaCha8Rng::seed_from_u64(self.seed ^ frame_id.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ stream)
     }
 
     fn reflectance(&self, scene: &Scene<'_>) -> Vec<f64> {
@@ -384,21 +422,44 @@ impl Episode {
 
     fn observe(&self) -> (Value, Vec<u8>) {
         let scene = Scene::new(&self.course);
-        let (rgb, _) = scene.render(
-            self.camera,
-            self.motion.pose,
-            self.domain,
-            self.rng(0x7267_6221).random(),
-        );
-        let rgb = rgb.into_raw();
         let time_s = self.time_us as f64 / 1_000_000.0;
         let mut observation = json!({
             "frame_id": self.frame_id, "time_s": time_s, "time_us": self.time_us,
-            "camera": {
-                "format": "RGB8", "width": self.camera.width, "height": self.camera.height,
-                "stride": self.camera.width * 3, "bytes": rgb.len(), "time_s": time_s,
-            }
         });
+        let capture = match self.faults {
+            Some(profile) => self.camera_history.delivered(self.frame_id, profile),
+            None => Ok(self.capture()),
+        };
+        let rgb = match capture {
+            Ok(capture) => {
+                let (rgb, _) = scene.render(
+                    self.camera,
+                    capture.pose,
+                    self.domain,
+                    self.frame_rng(capture.frame_id, 0x7267_6221).random(),
+                );
+                let rgb = rgb.into_raw();
+                observation["camera"] = json!({
+                    "format": "RGB8", "width": self.camera.width, "height": self.camera.height,
+                    "stride": self.camera.width * 3, "bytes": rgb.len(),
+                    "time_s": capture.time_us as f64 / 1_000_000.0,
+                });
+                if self.faults.is_some() {
+                    observation["camera_status"] = json!(if capture.frame_id == self.frame_id {
+                        "current"
+                    } else {
+                        "delayed"
+                    });
+                    observation["camera"]["frame_id"] = json!(capture.frame_id);
+                    observation["camera"]["time_us"] = json!(capture.time_us);
+                }
+                rgb
+            }
+            Err(status) => {
+                observation["camera_status"] = json!(status);
+                Vec::new()
+            }
+        };
         if self.sensors.enabled {
             observation["reflectance"] = json!(self.reflectance(&scene));
         }
@@ -419,6 +480,9 @@ struct Session {
     last_id: Option<u64>,
     course_file: Option<Rc<Course>>,
     episode: Option<Episode>,
+    faults: Option<faults::Profile>,
+    evaluator_route: Option<crate::route::Route>,
+    evaluate_route: bool,
 }
 
 #[derive(Default)]
@@ -442,6 +506,14 @@ impl Reply {
 type ProtocolResult = std::result::Result<Reply, (&'static str, String)>;
 
 impl Session {
+    fn version(&self) -> u64 {
+        if self.faults.is_some() {
+            faults::VERSION
+        } else {
+            VERSION
+        }
+    }
+
     fn handle(&mut self, Request { id, operation }: Request) -> ProtocolResult {
         let error = |code, message: &str| (code, message.to_owned());
         if id > MAX_SAFE_INT {
@@ -458,8 +530,11 @@ impl Session {
             });
         }
         if let Operation::Hello { version } = operation {
-            if version != VERSION {
-                return Err(error("unsupported_version", "supported version is 1"));
+            if version != self.version() {
+                return Err((
+                    "unsupported_version",
+                    format!("supported version is {}", self.version()),
+                ));
             }
             self.ready = true;
             return Ok(Reply {
@@ -474,7 +549,10 @@ impl Session {
             });
         }
         if !self.ready {
-            return Err(error("hello_required", "send hello with version 1 first"));
+            return Err((
+                "hello_required",
+                format!("send hello with version {} first", self.version()),
+            ));
         }
         match operation {
             Operation::Reset {
@@ -511,11 +589,16 @@ impl Session {
                             Rc::new(Course::generate(seed, 12, 8, rules)?)
                         }
                     };
-                    Episode::new(course, seed, robot, camera, sensors)
+                    Episode::new(course, seed, robot, camera, sensors, self.faults)
                 };
                 let episode = reset().map_err(|err| ("invalid_reset", err.to_string()))?;
                 let mut reply = Reply::observation(&episode);
                 reply.fields["sensors"] = json!(episode.sensors);
+                self.evaluator_route = self.evaluate_route.then(|| {
+                    let mut route = crate::route::Route::new(&episode.course);
+                    route.initialize(episode.motion.pose.xy_m);
+                    route
+                });
                 self.episode = Some(episode);
                 Ok(reply)
             }
@@ -536,19 +619,24 @@ impl Session {
     }
 }
 
-fn send(output: &mut impl Write, id: Option<u64>, result: ProtocolResult) -> Result<bool> {
+fn send(
+    output: &mut impl Write,
+    version: u64,
+    id: Option<u64>,
+    result: ProtocolResult,
+) -> Result<bool> {
     let (header, bytes, close) = match result {
         Ok(mut reply) => {
             if reply.fields.is_null() {
                 reply.fields = json!({});
             }
             reply.fields["id"] = json!(id);
-            reply.fields["version"] = json!(VERSION);
+            reply.fields["version"] = json!(version);
             reply.fields["ok"] = json!(true);
             (reply.fields, reply.rgb, reply.close)
         }
         Err((code, message)) => (
-            json!({"id": id, "version": VERSION, "ok": false, "error": {"code": code, "message": message}}),
+            json!({"id": id, "version": version, "ok": false, "error": {"code": code, "message": message}}),
             Vec::new(),
             false,
         ),
@@ -582,6 +670,7 @@ fn serve(
     mut session: Session,
     mut evaluator: Option<&mut dyn Write>,
 ) -> Result<()> {
+    let version = session.version();
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -600,6 +689,7 @@ fn serve(
             };
             send(
                 &mut output,
+                version,
                 None,
                 Err((
                     code,
@@ -627,17 +717,30 @@ fn serve(
                     event["time_us"] = json!(episode.time_us);
                     event["pose"] = json!(episode.motion.pose);
                     event["wheel_m_s"] = json!(episode.motion.wheel_m_s);
+                    if let Some(route) = &mut session.evaluator_route {
+                        let position = episode.motion.pose.xy_m;
+                        let error = route.measure(position);
+                        let edge = f64::from(episode.course.grid) * episode.course.rules.tile_m;
+                        event["route"] = json!({
+                            "cross_track_m": error,
+                            "progress_m": route.progress,
+                            "length_m": route.length(),
+                            "outcome": if route.finished(error) { "finished" } else { "running" },
+                            "at_grid_boundary": position.into_iter().any(|v| v <= 0.0 || v >= edge),
+                        });
+                    }
                     serde_json::to_writer(&mut *evaluator, &event)?;
                     evaluator.write_all(b"\n")?;
                     evaluator.flush()?;
                 }
-                if send(&mut output, id, result)? {
+                if send(&mut output, version, id, result)? {
                     return Ok(());
                 }
             }
             Err(_) => {
                 send(
                     &mut output,
+                    version,
                     None,
                     Err(("invalid_request", "invalid JSON or request fields".into())),
                 )?;
@@ -647,6 +750,17 @@ fn serve(
 }
 
 pub fn run(args: Args) -> Result<()> {
+    let faults = args
+        .fault_profile
+        .map(|path| -> Result<_> {
+            let mut bytes = Vec::new();
+            File::open(path)?.take(4097).read_to_end(&mut bytes)?;
+            ensure!(bytes.len() <= 4096, "fault profile exceeds 4 KiB");
+            let profile: faults::Profile = serde_json::from_slice(&bytes)?;
+            profile.validate()?;
+            Ok(profile)
+        })
+        .transpose()?;
     let course_file = if let Some(path) = args.course {
         let mut bytes = Vec::new();
         File::open(path)?
@@ -671,6 +785,8 @@ pub fn run(args: Args) -> Result<()> {
         io::BufWriter::new(io::stdout().lock()),
         Session {
             course_file,
+            faults,
+            evaluate_route: args.evaluate_route,
             ..Session::default()
         },
         evaluator.as_mut().map(|file| file as &mut dyn Write),
@@ -911,9 +1027,9 @@ mod tests {
             angular_rad_s,
             stop: false,
         };
-        right.advance(drive, command(1.0), 0.1, [1.0; 2], 2.0);
-        left.advance(drive, command(-1.0), 0.1, [1.0; 2], 2.0);
-        straight.advance(drive, command(0.0), 0.1, [1.0; 2], 2.0);
+        right.advance(drive, command(1.0), 0.1, [1.0; 2], 2.0, [drive.lag_s; 2]);
+        left.advance(drive, command(-1.0), 0.1, [1.0; 2], 2.0, [drive.lag_s; 2]);
+        straight.advance(drive, command(0.0), 0.1, [1.0; 2], 2.0, [drive.lag_s; 2]);
         assert!(right.wheel_m_s[0] > right.wheel_m_s[1]);
         assert!(right.pose.heading_rad > 0.0 && right.pose.xy_m[1] > 1.0);
         assert_eq!(right.pose.xy_m[0], left.pose.xy_m[0]);
@@ -924,7 +1040,7 @@ mod tests {
             angular_rad_s: f64::MAX,
             stop: false,
         };
-        straight.advance(drive, saturated, 0.1, [1.0; 2], 2.0);
+        straight.advance(drive, saturated, 0.1, [1.0; 2], 2.0, [drive.lag_s; 2]);
         assert_eq!(straight.wheel_m_s[0], drive.max_wheel_m_s);
         straight.advance(
             drive,
@@ -935,6 +1051,7 @@ mod tests {
             0.1,
             [1.0; 2],
             2.0,
+            [drive.lag_s; 2],
         );
         assert_eq!(straight.wheel_m_s, [0.0; 2]);
     }

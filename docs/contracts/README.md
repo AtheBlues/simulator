@@ -8,6 +8,8 @@ executable and read neutral files or its subprocess protocol.
 
 - [Dataset v1 contract and fixture](dataset-v1.md)
 - [Subprocess runtime v1 contract and client](runtime-v1.md)
+- [Opt-in runtime v2 fault contract](runtime-v2-faults.md)
+- [Planar world regressions](../world-regressions.md)
 
 ## M2 integration plan
 
