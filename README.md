@@ -67,7 +67,9 @@ with no PyTorch installation.
 
 The retained M1 training recipes use a separate CPU environment. From the
 repository root, create it before following the [training](docs/training.md)
-or [M1 integration](docs/m1-integration.md) recipes:
+or [M1 integration](docs/m1-integration.md) recipes. Run the training recipe
+from `training/`; its dataset path refers to the quick-start output above. Run
+the M1 integration recipe from the repository root.
 
 ```sh
 python3.11 -m venv .venv

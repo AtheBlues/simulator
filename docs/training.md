@@ -2,7 +2,7 @@
 
 > Deprecated pending the [RCJ27 training migration](training-migration.md).
 
-Use the README commands to generate and validate a synthetic dataset before training. The CPU environment uses the pinned Linux wheel set in `training/requirements-cpu.txt`. Training defaults to a one-thread CPU budget and zero loader workers; optional CUDA requires a compatible PyTorch build.
+Use the README commands to generate and validate a synthetic dataset before training. Create the CPU environment from the repository root, then run the commands in this guide from the repository's `training/` directory. The CPU environment uses the pinned Linux wheel set in `training/requirements-cpu.txt`. Training defaults to a one-thread CPU budget and zero loader workers; optional CUDA requires a compatible PyTorch build.
 
 The loader letterboxes RGB images to 128 by 96 by default. RGB uses bilinear sampling and scales to [0, 1]. Masks use nearest-neighbour sampling and retain integer values. Letterbox pixels use 255 and are ignored by loss and metrics. The paired horizontal flip applies during standard training. Batches contain float32 RGB in B×3×H×W and long labels in B×H×W. The model emits two logits per pixel. Cross-entropy weights background 1 and foreground 5.
 
@@ -12,11 +12,11 @@ Training uses the supplied seed for model initialization, batch shuffling, and a
 
 ```sh
 ../.venv/bin/python -m atheblues_training.train \
-  --dataset ../output/demo \
+  --dataset ../output/quickstart/dataset \
   --epochs 12 --seed 42 --workers 0 \
   --checkpoint ../output/line-model.safetensors
 ../.venv/bin/python -m atheblues_training.evaluate \
-  --dataset ../output/demo \
+  --dataset ../output/quickstart/dataset \
   --checkpoint ../output/line-model.safetensors
 ```
 

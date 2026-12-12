@@ -31,7 +31,11 @@ PYTHONPATH=training .venv/bin/python -m unittest discover -s training/tests -v
 ## Integrated acceptance
 
 The executable used for the acceptance and performance runs was built at
-`d0ffb0f108677d5eb0597991a7406ca42f3580ea`. The branch combines worlds
+`d0ffb0f108677d5eb0597991a7406ca42f3580ea`. This historical runtime client
+does not write or require a recording completion marker, so those trace
+directories cannot establish that an interrupted recording is complete.
+Re-record any trace used as complete evidence with the client pinned in the
+[RCJ27 handoff](rcj27-handoff.md). The branch combines worlds
 `640e22c00dda54009ff1a20c6ac18d11a0fece0f`, the runtime
 `663d2cca779f29554dc65b4fd69e7b1f821fb990`, and the dataset
 `565c5f7ea0adb36d58d293e36028e8e0498d9299`.

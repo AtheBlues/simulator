@@ -1,16 +1,20 @@
 # RCJ27 simulator handoff
 
-The tested public source revision is
-`d0ffb0f108677d5eb0597991a7406ca42f3580ea`, based on M1
+The tested public source revision for the completion-aware runtime client is
+`73745880b0a7a696a74663470bf88352591aaacf`, based on M1
 `3db8be25788afea8643fd5ec13a8bfe905900923`. It implements
-[dataset v1](contracts/dataset-v1.md) and [runtime v1](contracts/runtime-v1.md).
-The source bundle can be transferred privately to a simulator checkout that
-already has the M1 base. No remote branch or release is required.
+[dataset v1](contracts/dataset-v1.md) and [runtime v1](contracts/runtime-v1.md),
+and its recorder writes a completion marker that replay requires. The older
+integrated acceptance revision `d0ffb0f108677d5eb0597991a7406ca42f3580ea`
+does not check recording completion; treat recordings made with it as
+unverified and re-record them before relying on them as complete. The source
+bundle can be transferred privately to a simulator checkout that already has
+the M1 base. No remote branch or release is required.
 
 ```sh
 git bundle verify /path/to/m2-source.bundle
 git fetch /path/to/m2-source.bundle HEAD:refs/heads/m2-review
-[ "$(git rev-parse m2-review)" = d0ffb0f108677d5eb0597991a7406ca42f3580ea ] || { echo "bundle HEAD is not the tested revision" >&2; exit 1; }
+[ "$(git rev-parse m2-review)" = 73745880b0a7a696a74663470bf88352591aaacf ] || { echo "bundle HEAD is not the tested revision" >&2; exit 1; }
 git switch m2-review
 ATHEBLUES_GENERATOR_COMMIT="$(git rev-parse HEAD)" cargo build --locked --release
 sim=target/release/atheblues-simulator

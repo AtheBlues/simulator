@@ -93,6 +93,21 @@ def _require_rgb8_png(path: Path, sample_id: str) -> None:
         raise ValueError(f"sample {sample_id} image must be an 8-bit truecolour PNG")
 
 
+def _require_l8_png(path: Path, sample_id: str) -> None:
+    """Require encoded grayscale PNG data, not another format Pillow can decode."""
+    with path.open("rb") as source:
+        header = source.read(26)
+    if (
+        len(header) != 26
+        or header[:8] != b"\x89PNG\r\n\x1a\n"
+        or header[8:12] != b"\x00\x00\x00\r"
+        or header[12:16] != b"IHDR"
+        or header[24] != 8
+        or header[25] != 0
+    ):
+        raise ValueError(f"sample {sample_id} mask must be an 8-bit grayscale PNG")
+
+
 def _finite_tree(value: Any) -> bool:
     if type(value) in (int, float):
         return math.isfinite(value)
@@ -216,6 +231,7 @@ def iter_samples(dataset_dir: Path) -> Iterator[dict[str, Any]]:
             rgb_path = _safe_file(root, image_name)
             mask_path = _safe_file(root, mask_name)
             _require_rgb8_png(rgb_path, sample_id)
+            _require_l8_png(mask_path, sample_id)
             with Image.open(rgb_path) as source_image:
                 if source_image.mode != "RGB" or source_image.size != image_size:
                     raise ValueError(f"sample {sample_id} image must be RGB8 at {image_size}")
