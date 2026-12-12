@@ -18,8 +18,8 @@ Each line in `samples.jsonl` is one JSON object. The row carries the sample, cou
 
 | Field | Type and meaning |
 | --- | --- |
-| `sample_id` | Unique string. Generated IDs use zero-padded course and frame indices. |
-| `image`, `mask` | Normalized relative paths to PNG files within this dataset. Images are RGB8. Masks are L8 with only IDs 0 and 1. |
+| `sample_id` | Required format is `frame-<course-index>-<frame-index>`, with both decimal indices zero-padded to six digits (for example, `frame-000000-000000`). The course index identifies `course-<course-index>` and the frame index matches `frame_index`. |
+| `image`, `mask` | Required paths are exactly `images/<sample_id>.png` and `masks/<sample_id>.png`. They are normalized relative paths to PNG files within this dataset. Images are RGB8. Masks are L8 with only IDs 0 and 1. |
 | `course_id`, `scene_id` | Strings. In generated v1 data, one course is one scene and these values match. |
 | `frame_index`, `seed` | Nonnegative integers. The sample seed is `course_seed * 0x9e3779b97f4a7c15 + frame_index` modulo 2^64. |
 | `split` | `train`, `val` or `test`; all frames from a course share its split. |
@@ -34,7 +34,7 @@ There is no ignore label in v1. The value 255 is invalid, as are all mask values
 
 ## Paths, images and validation
 
-Sample paths are relative, normalized paths. The current generated layout uses `images/<sample_id>.png` and `masks/<sample_id>.png`. A validator resolves each path and rejects traversal and symlinks that escape the dataset directory. Paths must resolve to regular files contained within the dataset root.
+Sample paths must be exactly `images/<sample_id>.png` and `masks/<sample_id>.png`; alternate contained paths are not valid in v1. A validator resolves each path and rejects traversal and symlinks that escape the dataset directory. Paths must resolve to regular files contained within the dataset root.
 
 RGB files must decode as RGB8 and masks as single-channel L8. Both files must have the dimensions stated in the row and `dataset.json`. Mask bytes must be exactly 0 or 1. Unknown dataset and course schema versions, invalid class names, missing or duplicate rows, invalid split counts, non-finite numeric data, invalid PNGs and path escapes are errors.
 

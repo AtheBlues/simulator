@@ -10,6 +10,7 @@ already has the M1 base. No remote branch or release is required.
 ```sh
 git bundle verify /path/to/m2-source.bundle
 git fetch /path/to/m2-source.bundle HEAD:refs/heads/m2-review
+[ "$(git rev-parse m2-review)" = d0ffb0f108677d5eb0597991a7406ca42f3580ea ] || { echo "bundle HEAD is not the tested revision" >&2; exit 1; }
 git switch m2-review
 ATHEBLUES_GENERATOR_COMMIT="$(git rev-parse HEAD)" cargo build --locked --release
 sim=target/release/atheblues-simulator

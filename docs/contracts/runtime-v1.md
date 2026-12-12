@@ -21,22 +21,27 @@ example with `--record`, then use `--replay` to rerun those requests and
 compare every observation and RGB payload.
 
 ```sh
+set -eu
+mkdir -p output
+test ! -e output/runtime-record
 python3 examples/runtime_client.py --record output/runtime-record
 python3 examples/runtime_client.py --replay output/runtime-record
 ```
 
-Use a new directory for the recording. It contains `trace.jsonl` with
-requests and observations and `frames.rgb` with their consecutive packed RGB8
-payloads. Use the same build and supply the same `--course` for a file-mode
-replay. The example allows up to 1,000 steps. At the default size, each
-recorded frame occupies 230,400 RGB bytes. The recording contains only data
-available to the controller.
+Use a new directory for the recording; the example refuses an existing path.
+It contains `trace.jsonl` with requests and observations, `frames.rgb` with
+their consecutive packed RGB8 payloads, and `complete.json` written only after
+both trace files close successfully. Replay requires this completion record.
+Use the same build and supply the same `--course` for a file-mode replay. The
+example allows up to 1,000 steps. At the default size, each recorded frame
+occupies 230,400 RGB bytes. The recording contains only data available to the
+controller.
 
 ## Framing and negotiation
 
 Send UTF-8 JSON objects, one per LF-terminated line on stdin. The request limit is 16,384 bytes including LF. Use one outstanding request and flush each write. Read one JSON header line from stdout, then read exactly `observation.camera.bytes` bytes when the header contains an observation. Pixel bytes can contain LF or any other value. The next header starts immediately after the final pixel byte. Drain that payload before sending another request. Stderr is reserved for process diagnostics. EOF or `close` ends the subprocess.
 
-Every request has an integer `id` in 0 through 9,007,199,254,740,991, strictly increasing within the subprocess, plus an `op`. Every response echoes the ID and includes `ok` and `version`. Send `hello` with `version: 1` before using the episode operations. A successful hello describes the selected scenario mode, protocol limits and optional sensors. Send `close` at any time.
+Every request has an integer `id` in 0 through 9,007,199,254,740,991, strictly increasing within the subprocess, plus an `op`. Every response echoes the ID and includes `ok` and `version`. Send `hello` with an unsigned 64-bit integer `version` before using the episode operations. Version `1` is supported; any other value in that range returns `unsupported_version` after validating and consuming the request ID. A negative, fractional or larger-than-64-bit version is an `invalid_request` with a null response ID and does not consume an ID. `observe` and `close` accept only `id` and `op`; other fields return `invalid_request` with a null response ID and leave the session open. A successful hello describes the selected scenario mode, protocol limits and optional sensors. Send `close` at any time.
 
 Here is a request sequence for the generated scenario.
 

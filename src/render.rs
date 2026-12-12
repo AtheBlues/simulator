@@ -359,7 +359,7 @@ impl<'a> Scene<'a> {
                 } else {
                     (false, false, false, 0.0)
                 };
-            mask.put_pixel(x, y, Luma([u8::from(line)]));
+            mask.put_pixel(x, y, Luma([u8::from(line && !marker)]));
             let base = if line {
                 domain.ink
             } else if tile {
@@ -728,5 +728,86 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn marker_pixels_are_excluded_from_binary_mask_when_covering_a_line() {
+        let course = Course {
+            schema: 2,
+            seed: 1,
+            rules: crate::track::Rules {
+                id: "small-scale-test".into(),
+                tile_m: 0.05,
+                line_m: 0.009,
+                source: "test".into(),
+            },
+            grid: 4,
+            route: vec![
+                crate::track::Tile {
+                    cell: [2, 0],
+                    kind: Kind::Straight,
+                    rotation: 1,
+                    entry: 1,
+                    exit: 3,
+                    gap_m: 0.0,
+                },
+                crate::track::Tile {
+                    cell: [1, 0],
+                    kind: Kind::Corner,
+                    rotation: 1,
+                    entry: 1,
+                    exit: 2,
+                    gap_m: 0.0,
+                },
+                crate::track::Tile {
+                    cell: [1, 1],
+                    kind: Kind::Intersection,
+                    rotation: 2,
+                    entry: 0,
+                    exit: 1,
+                    gap_m: 0.0,
+                },
+                crate::track::Tile {
+                    cell: [2, 1],
+                    kind: Kind::Straight,
+                    rotation: 3,
+                    entry: 3,
+                    exit: 1,
+                    gap_m: 0.0,
+                },
+            ],
+        };
+        course.validate().unwrap();
+        let camera = Camera {
+            width: 200,
+            height: 160,
+            fx: 60.0,
+            fy: 60.0,
+            cx: 100.0,
+            cy: 80.0,
+            height_m: 0.3,
+            pitch_deg: 90.0,
+            yaw_deg: 0.0,
+            roll_deg: 0.0,
+            forward_m: 0.0,
+            right_m: 0.0,
+        };
+        let scene = Scene::new(&course);
+        let pose = Pose {
+            xy_m: [0.07702, 0.0505],
+            heading_rad: 0.0,
+        };
+        let domain = Domain {
+            floor: 230.0,
+            ink: 10.0,
+            exposure: 1.0,
+            tint: [1.0; 3],
+            noise: 0.0,
+            shadow: 1.0,
+        };
+        let (_, binary) = scene.render(camera, pose, domain, 7);
+        let (_, labeled) = scene.render_labeled(camera, pose, domain, 7);
+        assert_eq!(binary.get_pixel(99, 79)[0], 0);
+        assert_eq!(labeled.get_pixel(99, 79)[0], 2);
     }
 }

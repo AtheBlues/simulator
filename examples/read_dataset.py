@@ -49,6 +49,50 @@ def _json_line(line: str, line_number: int) -> dict[str, Any]:
     return value
 
 
+def _validate_referenced_course_schemas(root: Path, samples_path: Path) -> None:
+    """Reject unsupported referenced course schemas before yielding any rows."""
+    course_ids: set[str] = set()
+    with samples_path.open("r", encoding="utf-8") as source:
+        for line_number, line in enumerate(source, start=1):
+            if not line.strip():
+                raise ValueError(f"samples.jsonl line {line_number} is empty")
+            row = _json_line(line, line_number)
+            course_id = row.get("course_id")
+            if not isinstance(course_id, str) or not re.fullmatch(r"course-\d{6}", course_id):
+                raise ValueError(
+                    f"samples.jsonl line {line_number} has an invalid course_id"
+                )
+            course_ids.add(course_id)
+
+    for course_id in sorted(course_ids):
+        course_path = _safe_file(root, f"courses/{course_id}.json")
+        try:
+            course = _load_json(course_path)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"could not read {course_path.name}: {error}") from error
+        schema = course.get("schema") if isinstance(course, dict) else None
+        if type(schema) is not int or schema != 1:
+            raise ValueError(
+                f"unsupported course schema version {schema!r} in {course_path.name}; "
+                "supported version is 1"
+            )
+
+
+def _require_rgb8_png(path: Path, sample_id: str) -> None:
+    """Check PNG encoding before Pillow can down-convert 16-bit RGB data."""
+    with path.open("rb") as source:
+        header = source.read(26)
+    if (
+        len(header) != 26
+        or header[:8] != b"\x89PNG\r\n\x1a\n"
+        or header[8:12] != b"\x00\x00\x00\r"
+        or header[12:16] != b"IHDR"
+        or header[24] != 8
+        or header[25] != 2
+    ):
+        raise ValueError(f"sample {sample_id} image must be an 8-bit truecolour PNG")
+
+
 def _finite_tree(value: Any) -> bool:
     if type(value) in (int, float):
         return math.isfinite(value)
@@ -104,6 +148,7 @@ def iter_samples(dataset_dir: Path) -> Iterator[dict[str, Any]]:
         raise ValueError("camera metadata contains a non-finite value")
 
     samples_path = _safe_file(root, "samples.jsonl")
+    _validate_referenced_course_schemas(root, samples_path)
     seen_ids: set[str] = set()
     split_counts: Counter[str] = Counter()
     rows = 0
@@ -170,6 +215,7 @@ def iter_samples(dataset_dir: Path) -> Iterator[dict[str, Any]]:
                 raise ValueError(f"sample {sample_id} has unexpected image or mask paths")
             rgb_path = _safe_file(root, image_name)
             mask_path = _safe_file(root, mask_name)
+            _require_rgb8_png(rgb_path, sample_id)
             with Image.open(rgb_path) as source_image:
                 if source_image.mode != "RGB" or source_image.size != image_size:
                     raise ValueError(f"sample {sample_id} image must be RGB8 at {image_size}")

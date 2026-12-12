@@ -42,7 +42,7 @@ Each sample seed is derived from its course seed and frame index modulo 2^64. Re
 
 ## Minimal consumer example
 
-The public [Python reader](../../examples/read_dataset.py) uses Pillow only for PNG decoding. It checks paths, schema, classes, dimensions and pixel modes; it returns the original RGB pixels and the integer mask without resizing or normalization.
+The public [Python reader](../../examples/read_dataset.py) uses Pillow only for PNG decoding. It checks each visited row, referenced course schema, classes, dimensions, and PNG encoding; it returns original RGB pixels and integer masks without resizing or normalization. It is a row reader, not the complete package validator. Before using a dataset for training, evaluation, or split-sensitive work, run the simulator's full `validate` command; a limited read can stop before package-wide counts and route-family boundaries are checked.
 
 ```sh
 python -m pip install Pillow

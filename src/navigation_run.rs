@@ -162,6 +162,7 @@ struct CaseReport {
     right_turns: usize,
     gaps: usize,
     junctions: usize,
+    intersections: usize,
     pixel: Run,
     oracle_diagnostic: Run,
 }
@@ -214,6 +215,26 @@ impl Route {
 
     fn length(&self) -> f64 {
         self.samples.last().unwrap().distance
+    }
+
+    fn initialize(&mut self, position: Point) -> f64 {
+        // Spawn is defined on the first tile. Project over that tile only so
+        // a nearby later section cannot move the cursor forward at startup.
+        let mut best = (f64::INFINITY, self.progress);
+        for pair in self.samples[..=64].windows(2) {
+            let [a, b] = pair else { unreachable!() };
+            let segment = delta(b.point, a.point);
+            let relative = delta(position, a.point);
+            let t = (dot(segment, relative) / dot(segment, segment)).clamp(0.0, 1.0);
+            let error = norm(std::array::from_fn(|i| relative[i] - t * segment[i]));
+            if error < best.0 {
+                best = (error, a.distance + t * (b.distance - a.distance));
+            }
+        }
+        if best.0 <= 0.06 {
+            self.progress = best.1;
+        }
+        best.0
     }
 
     fn measure(&mut self, position: Point) -> f64 {
@@ -341,7 +362,7 @@ fn run(
         frames_without_line: 0,
     };
     let initial_progress = {
-        route.measure(pose.xy_m);
+        route.initialize(pose.xy_m);
         route.progress
     };
     let step_limit = (route.length() / (0.055 * DT)).ceil() as u64 + 20;
@@ -564,6 +585,11 @@ pub fn simulate(args: SimulateArgs) -> Result<()> {
                 .iter()
                 .filter(|t| t.kind == Kind::Junction)
                 .count(),
+            intersections: course
+                .route
+                .iter()
+                .filter(|t| t.kind == Kind::Intersection)
+                .count(),
             pixel,
             oracle_diagnostic,
         });
@@ -656,6 +682,46 @@ pub fn replay(args: ReplayArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_start_cursor_uses_the_spawn_position_on_the_first_tile() {
+        let course = Course {
+            schema: 1,
+            seed: 1,
+            rules: Rules {
+                id: "route-start-test".into(),
+                tile_m: 2.0,
+                line_m: 0.015,
+                source: "test".into(),
+            },
+            grid: 4,
+            route: (0..3)
+                .map(|x| Tile {
+                    cell: [x, 1],
+                    kind: Kind::Straight,
+                    rotation: 3,
+                    entry: 3,
+                    exit: 1,
+                    gap_m: 0.0,
+                })
+                .collect(),
+        };
+        course.validate().unwrap();
+        let start = course.route[0].path(0.15, course.rules.tile_m);
+        let pose = Pose {
+            xy_m: start,
+            heading_rad: 0.0,
+        };
+        let mut route = Route::new(&course);
+
+        route.measure(start);
+        assert_eq!(route.progress, 0.0);
+        assert!(route.oracle_target(pose).is_none());
+
+        route.initialize(start);
+        assert!((route.progress - 0.30).abs() < 1e-9);
+        assert!(route.oracle_target(pose).is_some());
+    }
 
     #[test]
     fn replay_is_deterministic_and_rejects_missing_frame() {

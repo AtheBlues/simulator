@@ -63,6 +63,17 @@ tools. The container also provides Bun, Node.js and `uv`. Run
 CLIs. The simulator CI builds, tests and validates a synthetic dataset
 with no PyTorch installation.
 
+## Optional legacy training environment
+
+The retained M1 training recipes use a separate CPU environment. From the
+repository root, create it before following the [training](docs/training.md)
+or [M1 integration](docs/m1-integration.md) recipes:
+
+```sh
+python3.11 -m venv .venv
+.venv/bin/python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r training/requirements-cpu.txt
+```
+
 ## Interfaces and scope
 
 - [Public contracts](docs/contracts/README.md)

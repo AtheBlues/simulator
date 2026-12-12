@@ -16,7 +16,7 @@ use std::{
     rc::Rc,
 };
 
-const VERSION: u32 = 1;
+const VERSION: u64 = 1;
 const MAX_REQUEST: usize = 16 * 1024;
 const MAX_COURSE: u64 = 256 * 1024;
 const MAX_SAFE_INT: u64 = (1 << 53) - 1;
@@ -45,7 +45,7 @@ struct Request {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
     Hello {
-        version: u32,
+        version: u64,
     },
     Reset {
         seed: u64,
@@ -560,6 +560,22 @@ fn send(output: &mut impl Write, id: Option<u64>, result: ProtocolResult) -> Res
     Ok(close)
 }
 
+fn parse_request(line: &[u8]) -> std::result::Result<Request, serde_json::Error> {
+    let value: Value = serde_json::from_slice(line)?;
+    if matches!(
+        value.get("op").and_then(Value::as_str),
+        Some("observe" | "close")
+    ) && value
+        .as_object()
+        .is_some_and(|request| request.keys().any(|key| key != "id" && key != "op"))
+    {
+        return Err(<serde_json::Error as serde::de::Error>::custom(
+            "unit operation contains unknown fields",
+        ));
+    }
+    serde_json::from_value(value)
+}
+
 fn serve(
     mut input: impl BufRead,
     mut output: impl Write,
@@ -592,7 +608,7 @@ fn serve(
             )?;
             return Ok(());
         }
-        match serde_json::from_slice::<Request>(&line) {
+        match parse_request(&line) {
             Ok(request) => {
                 let id = (request.id <= MAX_SAFE_INT).then_some(request.id);
                 let updates_state = matches!(
@@ -776,6 +792,47 @@ mod tests {
         assert_eq!(truth.len(), 4);
         assert_eq!(truth[1]["pose"], truth[3]["pose"]);
         assert_eq!(truth[1]["time_us"], obs["time_us"]);
+    }
+
+    #[test]
+    fn unknown_fields_on_unit_operations_are_rejected_without_closing() {
+        let (replies, _) = exchange(&[
+            hello(0),
+            json!({"op":"close","id":1,"extra":true}),
+            reset(1),
+            json!({"op":"observe","id":2,"extra":true}),
+            json!({"op":"observe","id":2}),
+            json!({"op":"close","id":3}),
+        ]);
+        assert_eq!(replies.len(), 6);
+        for index in [1, 3] {
+            assert!(replies[index].0["id"].is_null());
+            assert_eq!(replies[index].0["error"]["code"], "invalid_request");
+        }
+        assert_eq!(replies[2].0["id"], 1);
+        assert!(replies[2].0["ok"].as_bool().unwrap());
+        assert_eq!(replies[4].0["id"], 2);
+        assert!(replies[4].0["ok"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn hello_version_outside_u64_is_invalid_without_consuming_request_id() {
+        let input = concat!(
+            "{\"id\":0,\"op\":\"hello\",\"version\":18446744073709551616}\n",
+            "{\"id\":0,\"op\":\"hello\",\"version\":1}\n",
+        );
+        let mut output = Vec::new();
+        serve(Cursor::new(input), &mut output, Session::default(), None).unwrap();
+        let replies: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(replies.len(), 2);
+        assert!(replies[0]["id"].is_null());
+        assert_eq!(replies[0]["error"]["code"], "invalid_request");
+        assert_eq!(replies[1]["id"], 0);
+        assert!(replies[1]["ok"].as_bool().unwrap());
     }
 
     #[test]

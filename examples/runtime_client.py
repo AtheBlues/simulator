@@ -5,6 +5,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -138,26 +139,54 @@ def run_sequence(client, requests, capture=None):
 
 def record_sequence(client, requests, directory):
     directory.mkdir()
+    observations = 0
     with (directory / "trace.jsonl").open("x", encoding="utf-8") as trace:
         with (directory / "frames.rgb").open("xb") as frames:
             def capture(record, rgb):
+                nonlocal observations
                 trace.write(json.dumps(record) + "\n")
                 frames.write(rgb)
+                observations += 1
 
-            return run_sequence(client, requests, capture)
+            result = run_sequence(client, requests, capture)
+
+    completion = directory / "complete.json"
+    with completion.open("x", encoding="utf-8") as marker:
+        json.dump({"schema": 1, "observations": observations}, marker)
+        marker.write("\n")
+        marker.flush()
+        os.fsync(marker.fileno())
+    return result
 
 
 def replay_sequence(client, directory):
+    try:
+        completion = json.loads((directory / "complete.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError("Recording has no valid completion record") from error
+    if not isinstance(completion, dict):
+        raise RuntimeError("Recording has an invalid completion record")
+    expected_count = completion.get("observations")
+    if (
+        type(completion.get("schema")) is not int
+        or completion["schema"] != 1
+        or type(expected_count) is not int
+        or not 1 <= expected_count <= MAX_STEPS + 2
+    ):
+        raise RuntimeError("Recording has an invalid completion record")
+
     with (directory / "trace.jsonl").open("r", encoding="utf-8") as trace:
         with (directory / "frames.rgb").open("rb") as frames:
             records = map(json.loads, trace)
             expected = None
+            record_count = 0
 
             def requests():
-                nonlocal expected
+                nonlocal expected, record_count
                 for index, expected in enumerate(records):
-                    if index >= MAX_STEPS + 2:
-                        raise RuntimeError("Trace exceeds the example's step limit")
+                    if index >= expected_count:
+                        raise RuntimeError("Trace exceeds the completion record count")
+                    record_count = index + 1
                     yield expected["request"]
 
             def compare(record, rgb):
@@ -165,6 +194,8 @@ def replay_sequence(client, directory):
                     raise RuntimeError("Recorded observation or RGB bytes differ")
 
             result = run_sequence(client, requests(), compare)
+            if record_count != expected_count:
+                raise RuntimeError("Trace observation count disagrees with completion record")
             if frames.read(1):
                 raise RuntimeError("Extra bytes in recorded RGB stream")
             return result

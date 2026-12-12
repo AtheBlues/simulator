@@ -525,14 +525,16 @@ mod tests {
         );
         fs::write(manifest, before)?;
 
-        image::RgbImage::from_pixel(31, 24, image::Rgb([0, 0, 0]))
-            .save(root.join("images/frame-000000-000000.png"))?;
+        let rgb_path = root.join("images/frame-000000-000000.png");
+        let valid_rgb = fs::read(&rgb_path)?;
+        image::RgbImage::from_pixel(31, 24, image::Rgb([0, 0, 0])).save(&rgb_path)?;
         assert!(
             validate(&root)
                 .unwrap_err()
                 .to_string()
                 .contains("dimensions or classes")
         );
+        fs::write(&rgb_path, valid_rgb)?;
 
         image::GrayImage::from_pixel(32, 24, image::Luma([255]))
             .save(root.join("masks/frame-000000-000000.png"))?;
