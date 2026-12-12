@@ -563,6 +563,34 @@ mod tests {
     }
 
     #[test]
+    fn rejects_one_bit_grayscale_png_mask() -> Result<()> {
+        const ONE_BIT_GRAY_PNG: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x18, 0x01, 0x00, 0x00, 0x00,
+            0x00, 0xb3, 0x28, 0xc2, 0x99, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0x60, 0x18, 0x18, 0x00, 0x00, 0x00, 0x78, 0x00, 0x01, 0x0b, 0xce, 0xbd,
+            0x08, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("dataset");
+        export(&root, fixture_options(2), fixture_rules(), fixture_camera())?;
+
+        let mask_path = root.join("masks/frame-000000-000000.png");
+        fs::write(&mask_path, ONE_BIT_GRAY_PNG)?;
+        let decoded = image::open(&mask_path)?;
+        assert_eq!(decoded.color(), ColorType::L8);
+        assert!(decoded.as_bytes().iter().all(|&value| value == 0));
+
+        assert!(
+            validate(&root)
+                .unwrap_err()
+                .to_string()
+                .contains("invalid PNG encoding")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn checked_in_v1_fixture_validates() -> Result<()> {
         validate(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/dataset-v1"))
     }

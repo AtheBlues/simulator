@@ -1,32 +1,41 @@
 # RCJ27 simulator handoff
 
-The tested public source revision for the completion-aware runtime client is
-`73745880b0a7a696a74663470bf88352591aaacf`, based on M1
-`3db8be25788afea8643fd5ec13a8bfe905900923`. It implements
+The tested public source revision for the completion-aware runtime client and
+strict dataset v1 validator is
+`ed8fa2d8e5ef8c696440e8981ddbd9c2d21e1a7a`, based on M1
+`a9f27c07439d9c7625cf69e7d714edb1fdcd1b07`. It implements
 [dataset v1](contracts/dataset-v1.md) and [runtime v1](contracts/runtime-v1.md),
-and its recorder writes a completion marker that replay requires. The older
+writes a completion marker that replay requires, and checks the encoded PNG
+bit depth and colour type before decoding. The older
 integrated acceptance revision `d0ffb0f108677d5eb0597991a7406ca42f3580ea`
 does not check recording completion; treat recordings made with it as
 unverified and re-record them before relying on them as complete. The source
 bundle can be transferred privately to a simulator checkout that already has
 the M1 base. No remote branch or release is required.
 
+Run these command blocks from the private checkout root in one shell session.
+The source is extracted into a detached worktree at the exact tested commit,
+so local edits in the checkout cannot change the acceptance build.
+
 ```sh
 set -eu
-tested_revision=73745880b0a7a696a74663470bf88352591aaacf
+tested_revision=ed8fa2d8e5ef8c696440e8981ddbd9c2d21e1a7a
 git bundle verify /path/to/m2-source.bundle
-git fetch /path/to/m2-source.bundle HEAD:refs/heads/m2-review
-[ "$(git rev-parse m2-review)" = "$tested_revision" ] || { echo "bundle HEAD is not the tested revision" >&2; exit 1; }
-git switch m2-review
-[ "$(git rev-parse HEAD)" = "$tested_revision" ] || { echo "checkout is not the tested revision" >&2; exit 1; }
-ATHEBLUES_GENERATOR_COMMIT="$(git rev-parse HEAD)" cargo build --locked --release
-sim=target/release/atheblues-simulator
+git fetch --force /path/to/m2-source.bundle HEAD:refs/rcj27/m2-candidate
+[ "$(git rev-parse refs/rcj27/m2-candidate)" = "$tested_revision" ] || { echo "bundle HEAD is not the tested revision" >&2; exit 1; }
+mkdir -p output
+source_dir="$(mktemp -d output/m2-source.XXXXXX)"
+rmdir "$source_dir"
+git worktree add --detach "$source_dir" "$tested_revision"
+[ "$(git -C "$source_dir" rev-parse HEAD)" = "$tested_revision" ] || { echo "worktree is not the tested revision" >&2; exit 1; }
+(cd "$source_dir" && ATHEBLUES_GENERATOR_COMMIT="$tested_revision" cargo build --locked --release)
+sim="$source_dir/target/release/atheblues-simulator"
 out=output/rcj27-acceptance
 "$sim" dataset --seed 42 --samples 24 --workers 2 --out "$out/dataset"
 "$sim" validate --dataset "$out/dataset"
 "$sim" fixture --turn left --out "$out/left.json"
 "$sim" fixture --turn right --out "$out/right.json"
-python3 examples/runtime_client.py --simulator "$sim" --course "$out/left.json" \
+python3 "$source_dir/examples/runtime_client.py" --simulator "$sim" --course "$out/left.json" \
   --record "$out/left-runtime" --evaluator-out "$out/left-truth.jsonl"
 ```
 
@@ -35,7 +44,7 @@ with the selected course, emitting evaluator truth to a fresh local path
 accessible to the evaluator.
 
 ```sh
-target/release/atheblues-simulator runtime \
+"$sim" runtime \
   --course output/rcj27-acceptance/right.json \
   --evaluator-out output/rcj27-acceptance/right-truth.jsonl
 ```
@@ -70,3 +79,10 @@ private consumer. The public simulator acceptance is recorded separately in
 The [training migration manifest](training-migration.md) records the source,
 dependencies and private confirmation gate. Keep private captures, geometry,
 policy and model artifacts in the private checkout.
+
+After the simulator and client commands finish, remove the temporary source
+worktree while retaining the generated acceptance outputs:
+
+```sh
+git worktree remove --force "$source_dir"
+```
