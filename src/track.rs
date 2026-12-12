@@ -279,6 +279,61 @@ mod tests {
     }
 
     #[test]
+    fn corners_are_continuous_across_all_rotations() {
+        for rotation in 0..4 {
+            let tile = Tile {
+                cell: [1, 1],
+                kind: Kind::Corner,
+                rotation,
+                entry: rotation,
+                exit: (rotation + 1) % 4,
+                gap_m: 0.0,
+            };
+            let segments = tile.segments(0.3);
+            assert_eq!(segments.len(), 16);
+            assert_eq!(segments[0].0, tile.point(tile.entry, 0.3));
+            assert_eq!(segments.last().unwrap().1, tile.point(tile.exit, 0.3));
+            for pair in segments.windows(2) {
+                assert_eq!(pair[0].1, pair[1].0);
+            }
+        }
+    }
+
+    #[test]
+    fn straight_gaps_omit_the_center_and_keep_edge_endpoints() {
+        let size = 0.3;
+        let gap = 0.06;
+        for rotation in 0..4 {
+            let tile = Tile {
+                cell: [1, 1],
+                kind: Kind::Straight,
+                rotation,
+                entry: rotation,
+                exit: (rotation + 2) % 4,
+                gap_m: gap,
+            };
+            let segments = tile.segments(size);
+            assert_eq!(segments.len(), 2);
+            assert_eq!(segments[0].0, tile.point(tile.entry, size));
+            assert_eq!(segments[1].1, tile.point(tile.exit, size));
+            let omitted = [
+                segments[1].0[0] - segments[0].1[0],
+                segments[1].0[1] - segments[0].1[1],
+            ];
+            assert!((omitted[0].hypot(omitted[1]) - gap).abs() < 1e-12);
+            let entry_endpoint = tile.path(0.5 - gap / (2.0 * size), size);
+            let exit_endpoint = tile.path(0.5 + gap / (2.0 * size), size);
+            for (endpoint, expected) in [
+                (segments[0].1, entry_endpoint),
+                (segments[1].0, exit_endpoint),
+            ] {
+                let delta = [endpoint[0] - expected[0], endpoint[1] - expected[1]];
+                assert!(delta[0].hypot(delta[1]) < 1e-12);
+            }
+        }
+    }
+
+    #[test]
     fn generated_routes_are_repeatable_and_disconnected_ones_fail() {
         for seed in 0..64 {
             let rules: Rules =

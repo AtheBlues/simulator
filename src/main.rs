@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod dataset;
+mod navigation;
 mod render;
+mod robot;
 mod track;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use dataset::{Options, read, write};
+use dataset::{Options, RenderProfile, read, write};
 use render::{Camera, Scene, overlay};
 use std::{
     fs,
@@ -43,6 +45,8 @@ impl TrackArgs {
 
 #[derive(Subcommand)]
 enum Command {
+    Simulate(navigation::SimulateArgs),
+    Replay(navigation::ReplayArgs),
     Generate {
         #[command(flatten)]
         track: TrackArgs,
@@ -56,8 +60,12 @@ enum Command {
         out: PathBuf,
         #[arg(long)]
         camera: Option<PathBuf>,
+        #[arg(long, conflicts_with = "camera")]
+        robot: Option<PathBuf>,
         #[arg(long, default_value_t = 42)]
         seed: u64,
+        #[arg(long, value_enum, default_value = "baseline")]
+        render_profile: RenderProfile,
     },
     Dataset {
         #[command(flatten)]
@@ -66,6 +74,8 @@ enum Command {
         out: PathBuf,
         #[arg(long)]
         camera: Option<PathBuf>,
+        #[arg(long, conflicts_with = "camera")]
+        robot: Option<PathBuf>,
         #[arg(long, default_value_t = 120)]
         samples: usize,
         #[arg(long, default_value_t = 6)]
@@ -76,6 +86,8 @@ enum Command {
         test_courses: usize,
         #[arg(long, default_value_t = 2)]
         workers: usize,
+        #[arg(long, value_enum, default_value = "baseline")]
+        render_profile: RenderProfile,
     },
     Validate {
         #[arg(long)]
@@ -83,7 +95,10 @@ enum Command {
     },
 }
 
-fn camera(path: Option<&Path>) -> Result<Camera> {
+fn camera(path: Option<&Path>, robot: Option<&Path>) -> Result<Camera> {
+    if let Some(robot) = robot {
+        return Ok(robot::RobotProfile::load(Some(robot))?.camera);
+    }
     let camera: Camera = match path {
         Some(path) => read(path)?,
         None => serde_json::from_str(include_str!("../configs/cameras/default.json"))?,
@@ -99,6 +114,8 @@ fn parent(path: &Path) -> Result<()> {
 }
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::Simulate(args) => navigation::simulate(args),
+        Command::Replay(args) => navigation::replay(args),
         Command::Generate { track, out } => {
             let course = Course::generate(track.seed, track.length, track.grid, track.rules()?)?;
             parent(&out)?;
@@ -108,31 +125,39 @@ fn main() -> Result<()> {
             course,
             out,
             camera: path,
+            robot,
             seed,
+            render_profile,
         } => {
             let course: Course = read(&course)?;
             course.validate()?;
             let scene = Scene::new(&course);
-            let camera = camera(path.as_deref())?;
+            let camera = camera(path.as_deref(), robot.as_deref())?;
             let (pose, domain) = scene.sample(seed);
-            let (rgb, mask) = scene.render(camera, pose, domain, seed);
+            let (rgb, mask) = render_profile.render(&scene, camera, pose, domain, seed, seed)?;
             parent(&out)?;
             fs::create_dir(&out)?;
             rgb.save(out.join("rgb.png"))?;
             mask.save(out.join("mask.png"))?;
             overlay(&rgb, &mask).save(out.join("overlay.png"))?;
             scene.overview().save(out.join("course.png"))?;
-            write(&out.join("camera.json"), &(camera, pose, domain, seed))
+            write(&out.join("camera.json"), &(camera, pose, domain, seed))?;
+            if !render_profile.is_baseline() {
+                write(&out.join("render-profile.json"), &render_profile)?;
+            }
+            Ok(())
         }
         Command::Dataset {
             track,
             out,
             camera: path,
+            robot,
             samples,
             courses,
             val_courses,
             test_courses,
             workers,
+            render_profile,
         } => {
             let options = Options {
                 seed: track.seed,
@@ -143,8 +168,14 @@ fn main() -> Result<()> {
                 val_courses,
                 test_courses,
                 workers,
+                render_profile,
             };
-            dataset::export(&out, options, track.rules()?, camera(path.as_deref())?)
+            dataset::export(
+                &out,
+                options,
+                track.rules()?,
+                camera(path.as_deref(), robot.as_deref())?,
+            )
         }
         Command::Validate { dataset } => dataset::validate(&dataset),
     }

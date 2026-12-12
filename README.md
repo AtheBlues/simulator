@@ -31,6 +31,8 @@ Use fresh output paths when repeating these commands. Open the PNG files under `
 
 The 2027 profile borrows dimensions from the international rules. The modeled scenes cover straight lines, turns, explicit gaps and short junction spurs on flat tiles. Full competition geometry, calibrated cameras, ramps, obstacles, lens distortion and evaluation on real camera data remain future work.
 
+The [M1 demo](docs/m1-integration.md) trains a perception model and runs a headless fixed-tick line follower from rendered RGB. The [provisional TOML profile](configs/robot/provisional.toml) sets the simulated camera and track width. Use `--render-profile varied-v1` for repeatable camera and appearance variation.
+
 - [Dataset format](docs/dataset-format.md)
 - [Rules and geometry](docs/rules-and-geometry.md)
 - [Training](docs/training.md)
