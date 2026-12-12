@@ -22,7 +22,7 @@ Evaluation reports the original aggregate foreground and background IoU/Dice met
 
 ## Frame and sequence inference
 
-The CLI accepts one image or a directory of frames. Directory entries are processed in filename order. A sequence writes one L8 PNG per frame plus `predictions.jsonl`, which records input, output, dimensions, and mean pixel confidence. Use a fresh output directory for each sequence run; the CLI refuses to replace files from an earlier result. The output mask is restored to the source image dimensions after removing letterbox padding and contains only ID 0 (background) and ID 1 (visible black line).
+The CLI accepts one image or a directory of frames. Directory entries are processed in filename order. A sequence writes one L8 PNG per frame plus `predictions.jsonl`, which records input, output, dimensions, and mean pixel confidence. Use a fresh output directory for each sequence run. Single-image inference and capture prediction exports also refuse to replace existing files, so completed masks and their sequence index remain paired. The output mask is restored to the source image dimensions after removing letterbox padding and contains only ID 0 (background) and ID 1 (visible black line).
 
 ```sh
 ../.venv/bin/python -m atheblues_training.infer \

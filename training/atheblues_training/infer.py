@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 from .inference import load_predictor
-from .paths import reject_input_overwrite
+from .paths import reject_existing_outputs, reject_input_overwrite, save_png_new
 
 
 IMAGE_SUFFIXES = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff"}
@@ -49,10 +49,7 @@ def run(checkpoint, source, output, device="cpu"):
     predictor = load_predictor(checkpoint, device)
     destinations = [*outputs, *([results_path] if results_path is not None else [])]
     reject_input_overwrite([*frames, *predictor.protected_model_paths()], destinations)
-    if is_sequence and any(
-        path.exists() or path.is_symlink() for path in [*outputs, results_path]
-    ):
-        raise ValueError("Sequence output already contains predictions; choose a fresh directory")
+    reject_existing_outputs(destinations)
     if is_sequence or output.suffix.lower() != ".png" or output.is_dir():
         output.mkdir(parents=True, exist_ok=True)
     else:
@@ -63,7 +60,7 @@ def run(checkpoint, source, output, device="cpu"):
         with Image.open(frame) as source_image:
             rgb = source_image.convert("RGB")
         mask, confidence = predictor.predict_with_confidence(rgb)
-        mask.save(destination, format="PNG")
+        save_png_new(mask, destination)
         records.append({
             "input": frame.name if is_sequence else str(frame),
             "output": destination.name if is_sequence else str(destination),
@@ -73,7 +70,7 @@ def run(checkpoint, source, output, device="cpu"):
         })
 
     if results_path is not None:
-        with results_path.open("w", encoding="utf-8") as manifest:
+        with results_path.open("x", encoding="utf-8") as manifest:
             for record in records:
                 manifest.write(json.dumps(record, sort_keys=True) + "\n")
         return {"frames": len(records), "output_directory": str(output), "manifest": str(results_path)}

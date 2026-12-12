@@ -9,7 +9,7 @@ from PIL import Image
 
 from .evaluate import confusion_for, scores_for
 from .inference import load_predictor
-from .paths import reject_input_overwrite
+from .paths import reject_existing_outputs, reject_input_overwrite, save_png_new
 from .data import tensor
 
 
@@ -119,6 +119,7 @@ def evaluate_capture(predictor, root, split="test", predictions=None):
             ),
         ]
         reject_input_overwrite(input_paths, prediction_paths.values())
+        reject_existing_outputs(prediction_paths.values())
         output.mkdir(parents=True, exist_ok=True)
 
     total = torch.zeros((2, 2), dtype=torch.long)
@@ -147,7 +148,7 @@ def evaluate_capture(predictor, root, split="test", predictions=None):
         session_counts[session] += 1
         confidence_sum += confidence
         if output:
-            prediction.save(prediction_paths[row["sample_id"]], format="PNG")
+            save_png_new(prediction, prediction_paths[row["sample_id"]])
 
     return {
         "split": split,

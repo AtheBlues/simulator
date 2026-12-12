@@ -19,3 +19,16 @@ def reject_input_overwrite(inputs, outputs):
             stat = output.stat()
             if (stat.st_dev, stat.st_ino) in source_identities:
                 raise ValueError(f"Output would overwrite an input file: {output}")
+
+
+def reject_existing_outputs(outputs):
+    for output in outputs:
+        output = Path(output)
+        if output.exists() or output.is_symlink():
+            raise ValueError(f"Output already exists: {output}")
+
+
+def save_png_new(image, output):
+    """Write a PNG only when its destination does not already exist."""
+    with Path(output).open("xb") as destination:
+        image.save(destination, format="PNG")
