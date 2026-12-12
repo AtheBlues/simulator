@@ -133,11 +133,9 @@ impl Tile {
         segments
     }
 
-    /// Position of the direction marker used by the planar T-intersection
-    /// fixtures. The 25 mm square sits just before the center and on the side
-    /// of the selected turn. This is a deterministic fixture convention, not
-    /// a complete encoding of every rule-diagram marker configuration.
-    pub fn marker_center(&self, size: f64, marker_size: f64) -> Option<Point> {
+    /// Place the direction square against both black line edges in the
+    /// approach-side corner, as illustrated in Rescue Line rules §3.6.
+    pub fn marker_center(&self, rules: &Rules, marker_size: f64) -> Option<Point> {
         if self.kind != Kind::Intersection {
             return None;
         }
@@ -161,13 +159,11 @@ impl Tile {
             3 => [forward[1], -forward[0]],
             _ => return None,
         };
-        let center = self.center(size);
-        let before_center = size * 0.35;
-        let side_offset = marker_size * 0.5 + 0.018;
-        Some([
-            center[0] - forward[0] * before_center + side[0] * side_offset,
-            center[1] - forward[1] * before_center + side[1] * side_offset,
-        ])
+        let center = self.center(rules.tile_m);
+        let offset = (rules.line_m + marker_size) * 0.5;
+        Some(std::array::from_fn(|i| {
+            center[i] + offset * (side[i] - forward[i])
+        }))
     }
 }
 
@@ -483,15 +479,12 @@ mod tests {
         assert_eq!(left.route[3].kind, Kind::Corner);
         assert_eq!(right.route[3].kind, Kind::Corner);
         assert_eq!(left.route[3].cell[0] + right.route[3].cell[0], 4);
-        assert_eq!(
-            left.route[1]
-                .marker_center(left.rules.tile_m, 0.025)
-                .unwrap()[0]
-                + right.route[1]
-                    .marker_center(right.rules.tile_m, 0.025)
-                    .unwrap()[0],
-            1.5
-        );
+        for (course, expected) in [(left, [0.77, 0.43]), (right, [0.73, 0.43])] {
+            let marker = course.route[1].marker_center(&course.rules, 0.025).unwrap();
+            for (actual, expected) in marker.into_iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-12);
+            }
+        }
     }
 
     #[test]

@@ -87,7 +87,7 @@ fn write_intersection_gallery(out: &std::path::Path, camera: Camera) -> Result<(
             "fixture lost its intersection"
         );
         marker_centers[row] = intersection
-            .marker_center(course.rules.tile_m, 0.025)
+            .marker_center(&course.rules, 0.025)
             .ok_or_else(|| anyhow::anyhow!("fixture has no direction marker"))?;
         let scene = Scene::new(&course);
         let (_, domain) = scene.sample(700 + row as u64);

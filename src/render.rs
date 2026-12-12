@@ -257,7 +257,7 @@ impl<'a> Scene<'a> {
         let markers = course
             .route
             .iter()
-            .filter_map(|tile| tile.marker_center(course.rules.tile_m, INTERSECTION_MARKER_SIZE_M))
+            .filter_map(|tile| tile.marker_center(&course.rules, INTERSECTION_MARKER_SIZE_M))
             .collect();
         Self {
             course,
@@ -700,7 +700,7 @@ mod tests {
             let intersection = &course.route[1];
             assert_eq!(intersection.kind, Kind::Intersection);
             let marker = intersection
-                .marker_center(course.rules.tile_m, INTERSECTION_MARKER_SIZE_M)
+                .marker_center(&course.rules, INTERSECTION_MARKER_SIZE_M)
                 .unwrap();
             let scene = Scene::new(&course);
             let pose = Pose {

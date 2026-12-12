@@ -54,8 +54,9 @@ run preserved prior samples, courses, preview and image/mask PNGs byte for byte.
 The RGB-driven suite completed 8/8 existing cases. The separate oracle also
 completed 8/8. Offline replay reproduced all 153 straight-gap observations
 and commands. The two new schema-2 courses loaded through the public
-runtime. Their RGB frames contained 279 and 277 marker pixels, with mean
-marker columns 130.46 and 182.55 in 320-pixel frames. The built-in
+runtime. At that revision, their RGB frames contained 279 and 277 marker pixels,
+with mean columns 130.46 and 182.55 in 320-pixel frames. The subsequent
+placement correction moved the squares flush against both black edges. The built-in
 line follower stopped with zero command at tick 59 in both intersection
 cases. The route oracle completed both. The public controller demonstration
 does not implement green-marker branch selection.
