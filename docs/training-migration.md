@@ -2,7 +2,9 @@
 
 The simulator includes a deprecated training package pending confirmed private
 migration. The source revision and exact migration base are
-`3db8be25788afea8643fd5ec13a8bfe905900923`. A read-only
+`a9f27c07439d9c7625cf69e7d714edb1fdcd1b07`. This merged M1 revision includes
+checkpoint manifest validation and staged, serialized checkpoint publication.
+A read-only
 `git ls-remote https://github.com/AtheBlues/rcj27.git HEAD` returned HTTP 403 in
 the integration workspace, and the GitHub connector returned 404. The
 RCJ27 manager subsequently confirmed access in the private environment and
@@ -32,7 +34,7 @@ the pinned training files and their license.
 ```sh
 mkdir -p output
 git archive --format=tar --output=output/m1-training-source.tar \
-  3db8be25788afea8643fd5ec13a8bfe905900923 LICENSE training
+  a9f27c07439d9c7625cf69e7d714edb1fdcd1b07 LICENSE training
 ```
 
 Run the existing tests from the private checkout after import. `DATA` points

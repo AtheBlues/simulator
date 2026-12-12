@@ -12,10 +12,13 @@ bundle can be transferred privately to a simulator checkout that already has
 the M1 base. No remote branch or release is required.
 
 ```sh
+set -eu
+tested_revision=73745880b0a7a696a74663470bf88352591aaacf
 git bundle verify /path/to/m2-source.bundle
 git fetch /path/to/m2-source.bundle HEAD:refs/heads/m2-review
-[ "$(git rev-parse m2-review)" = 73745880b0a7a696a74663470bf88352591aaacf ] || { echo "bundle HEAD is not the tested revision" >&2; exit 1; }
+[ "$(git rev-parse m2-review)" = "$tested_revision" ] || { echo "bundle HEAD is not the tested revision" >&2; exit 1; }
 git switch m2-review
+[ "$(git rev-parse HEAD)" = "$tested_revision" ] || { echo "checkout is not the tested revision" >&2; exit 1; }
 ATHEBLUES_GENERATOR_COMMIT="$(git rev-parse HEAD)" cargo build --locked --release
 sim=target/release/atheblues-simulator
 out=output/rcj27-acceptance

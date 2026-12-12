@@ -10,13 +10,15 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
-    io::{BufRead, BufReader, BufWriter, Write},
+    io::{BufRead, BufReader, BufWriter, Read, Write},
     path::{Component, Path},
     time::Instant,
 };
 
 const SPLITS: [&str; 3] = ["train", "val", "test"];
 const CLASSES: [&str; 2] = ["background", "visible_black_line"];
+const PNG_COLOR_TYPE_GRAYSCALE: u8 = 0;
+const PNG_COLOR_TYPE_TRUECOLOR: u8 = 2;
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
@@ -288,6 +290,20 @@ fn checked_file(root: &Path, relative: &str) -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
+fn require_png_encoding(path: &Path, sample_id: &str, expected_color_type: u8) -> Result<()> {
+    let mut header = [0; 26];
+    File::open(path)?.read_exact(&mut header)?;
+    ensure!(
+        &header[..8] == b"\x89PNG\r\n\x1a\n"
+            && &header[8..12] == b"\0\0\0\r"
+            && &header[12..16] == b"IHDR"
+            && header[24] == 8
+            && header[25] == expected_color_type,
+        "invalid PNG encoding: {sample_id}"
+    );
+    Ok(())
+}
+
 fn require_schema(
     value: &serde_json::Value,
     artifact: &str,
@@ -415,8 +431,12 @@ pub fn validate(root: &Path) -> Result<()> {
             json_numbers_are_finite(&domain_value),
             "non-finite sample domain values: {id}"
         );
-        let rgb = image::open(checked_file(&root, &s.image)?)?;
-        let mask = image::open(checked_file(&root, &s.mask)?)?;
+        let rgb_path = checked_file(&root, &s.image)?;
+        let mask_path = checked_file(&root, &s.mask)?;
+        require_png_encoding(&rgb_path, &id, PNG_COLOR_TYPE_TRUECOLOR)?;
+        require_png_encoding(&mask_path, &id, PNG_COLOR_TYPE_GRAYSCALE)?;
+        let rgb = image::open(rgb_path)?;
+        let mask = image::open(mask_path)?;
         ensure!(
             rgb.color() == ColorType::Rgb8
                 && mask.color() == ColorType::L8

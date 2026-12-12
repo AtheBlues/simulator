@@ -38,17 +38,17 @@ The CLI accepts one image or a directory of frames. Directory entries are proces
   --output ../output/frame-masks
 ```
 
-For video, extract a deterministic set of numbered frames first (for example with `ffmpeg -i capture.mp4 output/frames/frame-%06d.png`), then pass that directory. The Python API loads once and caches the model for persistent frame loops:
+For video, extract a deterministic set of numbered frames first (for example with `ffmpeg -i capture.mp4 ../output/frames/frame-%06d.png`), then pass that directory. The Python API loads once and caches the model for persistent frame loops:
 
 ```python
 from PIL import Image
 from atheblues_training.inference import load_predictor
 
-predict = load_predictor("output/line-model.safetensors", device="cpu")
-with Image.open("output/camera-frame.jpg") as frame:
+predict = load_predictor("../output/line-model.safetensors", device="cpu")
+with Image.open("../output/camera-frame.jpg") as frame:
     rgb = frame.convert("RGB")
     mask, confidence = predict.predict_with_confidence(rgb)
-    mask.save("output/camera-frame-mask.png")
+    mask.save("../output/camera-frame-mask.png")
 ```
 
 `load_predictor(checkpoint, device="cpu")` returns a callable that accepts a PIL RGB image and returns a same-size PIL `L` mask with IDs 0/1. Its `predict_with_confidence(image)` method returns that mask and a finite scalar in [0, 1], computed as mean maximum softmax probability over the unpadded image area. This score is not calibrated as a probability of navigation success. Inference uses the same RGB fill, bilinear resize, scale rounding, centering, and normalization as training.
