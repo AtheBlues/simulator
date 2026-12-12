@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "fixture_id": "runtime-probe-open-loop-v1",
+  "purpose": "transport and planar-physics smoke test; not a robot performance baseline",
+  "cycle_steps": 250,
+  "steps": 1500,
+  "repeats": 2,
+  "dt_s": 0.02,
+  "seeds": [42, 137, 2027, 4096, 9001],
+  "camera": {"width": 96, "height": 72},
+  "phases": [
+    {"start": 0, "end": 100, "linear_m_s": 0.1, "angular_rad_s": 0.0},
+    {"start": 100, "end": 150, "linear_m_s": 0.08, "angular_rad_s": 0.3},
+    {"start": 150, "end": 200, "linear_m_s": 0.08, "angular_rad_s": -0.3},
+    {"start": 200, "end": 250, "linear_m_s": 0.0, "angular_rad_s": 0.0}
+  ],
+  "command_digest_scope": "SHA-256 of each sent step command object, canonical sorted compact UTF-8 JSON followed by LF, in step-index order",
+  "commands_sha256": "23e68289dd336a697da336d79db9d66653bb36f0df78d2a3e7ceb10042af3c7a"
+}

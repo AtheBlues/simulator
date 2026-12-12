@@ -9,6 +9,11 @@ python3 examples/runtime_client.py --ppm /tmp/simulator-runtime.ppm
 
 The client drives a fixed command sequence twice and hashes the observation metadata and RGB bytes to check replay. It also checks that `observe` repeats the current frame. The fixed command sequence is a transport demonstration. M1's built-in `simulate` command provides a separate RGB-driven demonstration.
 
+The dedicated, frozen five-map transport/physics smoke fixture is documented
+in [Runtime v1 transport smoke fixture](../runtime-smoke.md). It uses the
+public stdin/stdout interface and keeps the example client's 1,000-step
+record/replay limit unchanged.
+
 Run against an existing course by passing its path to the launcher. The optional evaluator file must be a fresh path.
 
 ```sh
