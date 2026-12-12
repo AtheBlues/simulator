@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "camera_delay_frames": 2,
+  "camera_drop_every": 4,
+  "wheel_lag_s": [0.02, 0.12],
+  "wheel_slip_fraction": [0.02, 0.18]
+}

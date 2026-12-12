@@ -3,6 +3,7 @@ mod dataset;
 mod navigation;
 mod render;
 mod robot;
+mod route;
 mod runtime;
 mod track;
 

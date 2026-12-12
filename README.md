@@ -79,6 +79,7 @@ python3.11 -m venv .venv
 ## Interfaces and scope
 
 - [Public contracts](docs/contracts/README.md)
+- [Runtime v1 transport smoke fixture](docs/runtime-smoke.md)
 - [RCJ27 handoff](docs/rcj27-handoff.md) and [M2 verification](docs/m2-verification.md)
 - [Dataset format and coordinates](docs/dataset-format.md)
 - [Rules and geometry](docs/rules-and-geometry.md)

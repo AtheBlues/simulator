@@ -1,0 +1,18 @@
+{
+  "schema": 2,
+  "seed": 2704,
+  "rules": {
+    "id": "rcj-2027-flat-v1",
+    "tile_m": 0.3,
+    "line_m": 0.015,
+    "source": "https://junior.robocup.org/wp-content/uploads/2026/11/RCJRescueLine2027-final.pdf"
+  },
+  "grid": 5,
+  "route": [
+    {"cell": [0, 0], "kind": "straight", "rotation": 3, "entry": 3, "exit": 1, "gap_m": 0.0},
+    {"cell": [1, 0], "kind": "straight", "rotation": 3, "entry": 3, "exit": 1, "gap_m": 0.0},
+    {"cell": [2, 0], "kind": "straight", "rotation": 3, "entry": 3, "exit": 1, "gap_m": 0.0},
+    {"cell": [3, 0], "kind": "straight", "rotation": 3, "entry": 3, "exit": 1, "gap_m": 0.0},
+    {"cell": [4, 0], "kind": "straight", "rotation": 3, "entry": 3, "exit": 1, "gap_m": 0.0}
+  ]
+}
